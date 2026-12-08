@@ -71,6 +71,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.stocktin.data.Cedears
 import app.stocktin.data.Chart
+import app.stocktin.data.BymaHours
 import app.stocktin.data.ChartCompare
 import app.stocktin.data.aroundTheClock
 import app.stocktin.data.CompanyInfo
@@ -364,7 +365,11 @@ private fun Header(
             }
         }
         Text(
-            listOfNotNull(quote.exchange, quote.currency, Format.marketState(quote.marketState).ifEmpty { null }).joinToString(" · "),
+            listOfNotNull(
+                quote.exchange,
+                quote.currency,
+                (BymaHours.label(quote) ?: Format.marketState(quote.marketState)).ifEmpty { null },
+            ).joinToString(" · "),
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = 4.dp),

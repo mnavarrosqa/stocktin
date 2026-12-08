@@ -490,6 +490,8 @@ class WatchlistWidget(
         /** Estado del mercado de la lista (el del primer símbolo que no sea cripto). */
         fun marketLabel(quotes: List<Quote>): Pair<String, Boolean>? {
             val quote = quotes.firstOrNull { it.quoteType != "CRYPTOCURRENCY" && it.marketState != null } ?: return null
+            // BYMA opera hasta las 18 aunque Yahoo lo dé por cerrado a las 17.
+            if (app.stocktin.data.BymaHours.label(quote) != null) return "Abierto" to true
             val label = Format.marketState(quote.marketState).takeIf { it.isNotEmpty() } ?: return null
             return label to (quote.marketState == "REGULAR")
         }

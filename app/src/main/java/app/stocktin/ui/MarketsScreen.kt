@@ -60,6 +60,7 @@ import app.stocktin.data.AgendaEvent
 import app.stocktin.data.AgendaInfo
 import app.stocktin.data.Format
 import app.stocktin.data.MARKET_SECTIONS
+import app.stocktin.data.BymaHours
 import app.stocktin.data.MarketHours
 import app.stocktin.data.MarketSection
 import app.stocktin.data.Movers
@@ -69,6 +70,7 @@ import app.stocktin.widget.WatchlistWidget
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.ZoneId
+import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
@@ -133,7 +135,7 @@ fun MarketsScreen(viewModel: MainViewModel, selectedSymbol: String?, bottomPaddi
                     modifier = Modifier.fillMaxSize(),
                 ) {
                     item(key = "status", span = { GridItemSpan(maxLineSpan) }) {
-                        MarketStatus(now, quotes["^GSPC"])
+                        MarketStatus(now, quotes["^GSPC"], quotes["^MERV"])
                     }
                     item(key = "dollar", span = { GridItemSpan(maxLineSpan) }) {
                         DollarCard(Dollar.rates(quotes)) { viewModel.open(Screen.Detail(Dollar.OFFICIAL)) }
@@ -243,46 +245,81 @@ private fun DollarCard(rates: DollarRates, onOpenOfficial: () -> Unit) {
     }
 }
 
-/** Si Wall Street está abierto y cuánto falta para que cierre o abra, en la hora del teléfono. */
+/**
+ * Si Wall Street está abierto (rueda, pre, post o sesión nocturna) y cuánto falta para el próximo
+ * cambio, y abajo cómo está BYMA; todo en la hora del teléfono.
+ */
 @Composable
-private fun MarketStatus(nowMillis: Long, sp500: Quote?) {
+private fun MarketStatus(nowMillis: Long, sp500: Quote?, merval: Quote?) {
     val zone = ZoneId.systemDefault()
     val now = Instant.ofEpochMilli(nowMillis).atZone(zone)
     val status = MarketHours.status(now)
     // Un día hábil en que Yahoo dice "cerrado" en horario de rueda es feriado.
     val holiday = status.phase == MarketHours.Phase.OPEN && sp500?.marketState == "CLOSED"
+    val amber = Color(0xFFE0A100)
+    val night = Color(0xFF7E57C2)
+    val gray = MaterialTheme.colorScheme.onSurfaceVariant
     val (title, color) = when {
-        holiday -> "Wall Street cerrado por feriado" to MaterialTheme.colorScheme.onSurfaceVariant
+        holiday -> "Wall Street cerrado por feriado" to gray
         status.phase == MarketHours.Phase.OPEN -> "Wall Street abierto" to Up
-        status.phase == MarketHours.Phase.PRE -> "Pre-apertura en Wall Street" to Color(0xFFE0A100)
-        status.phase == MarketHours.Phase.POST -> "Post-cierre en Wall Street" to Color(0xFFE0A100)
-        else -> "Wall Street cerrado" to MaterialTheme.colorScheme.onSurfaceVariant
+        status.phase == MarketHours.Phase.PRE -> "Pre-apertura en Wall Street" to amber
+        status.phase == MarketHours.Phase.POST -> "Post-cierre en Wall Street" to amber
+        status.phase == MarketHours.Phase.OVERNIGHT -> "Sesión nocturna en Wall Street" to night
+        status.phase == MarketHours.Phase.BREAK -> "Wall Street en pausa" to gray
+        else -> "Wall Street cerrado" to gray
     }
-    val local = status.next.withZoneSameInstant(zone)
     val spanish = Locale.forLanguageTag("es-AR")
-    val time = DateTimeFormatter.ofPattern("H:mm", spanish).format(local)
-    val day = when (local.toLocalDate()) {
-        now.toLocalDate() -> "a las $time"
-        now.toLocalDate().plusDays(1) -> "mañana a las $time"
-        else -> "el " + DateTimeFormatter.ofPattern("EEEE", spanish).format(local) + " a las $time"
+    fun day(at: ZonedDateTime): String {
+        val local = at.withZoneSameInstant(zone)
+        val time = DateTimeFormatter.ofPattern("H:mm", spanish).format(local)
+        return when (local.toLocalDate()) {
+            now.toLocalDate() -> "a las $time"
+            now.toLocalDate().plusDays(1) -> "mañana a las $time"
+            else -> "el " + DateTimeFormatter.ofPattern("EEEE", spanish).format(local) + " a las $time"
+        }
     }
-    val countdown = MarketHours.countdown(now, local)
+    val countdown = MarketHours.countdown(now, status.next)
     val subtitle = when {
         holiday -> "Vuelve a abrir el próximo día hábil"
-        status.opensNext -> "Abre en $countdown, $day"
-        else -> "Cierra en $countdown, $day"
+        status.phase == MarketHours.Phase.BREAK -> {
+            val overnight = MarketHours.nextOvernight(now)
+            "La sesión nocturna arranca en ${MarketHours.countdown(now, overnight)}, ${day(overnight)}"
+        }
+        status.phase == MarketHours.Phase.OVERNIGHT -> "Yahoo no publica estos precios · la rueda abre ${day(status.next)}"
+        status.opensNext -> "Abre en $countdown, ${day(status.next)}"
+        else -> "Cierra en $countdown, ${day(status.next)}"
+    }
+    // BYMA: rueda de 10:30 a 18:00.
+    val bymaOpen = BymaHours.isOpen(now)
+    val bymaHoliday = BymaHours.holiday(merval, now)
+    val byma = when {
+        bymaHoliday -> "BYMA cerrado por feriado"
+        bymaOpen && BymaHours.yahooFrozen(now) -> "BYMA abierto hasta las 18:00 · Yahoo muestra los precios de las 17"
+        bymaOpen -> "BYMA abierto hasta las 18:00"
+        else -> "BYMA abre ${day(BymaHours.nextOpen(now))}"
     }
     Surface(
         shape = RoundedCornerShape(24.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         modifier = Modifier.fillMaxWidth().padding(4.dp),
     ) {
-        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(12.dp).clip(CircleShape).background(color))
-            Spacer(Modifier.width(12.dp))
-            Column {
-                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Column(Modifier.padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(12.dp).clip(CircleShape).background(color))
+                Spacer(Modifier.width(12.dp))
+                Column {
+                    Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = gray)
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier.padding(horizontal = 2.dp).size(8.dp).clip(CircleShape)
+                        .background(if (bymaOpen && !bymaHoliday) Up else gray.copy(alpha = 0.6f)),
+                )
+                Spacer(Modifier.width(14.dp))
+                Text(byma, style = MaterialTheme.typography.bodyMedium, color = gray)
             }
         }
     }
