@@ -33,6 +33,9 @@ data class Release(
  */
 class Updater(context: Context) {
 
+    /** GitHub no deja hacer más consultas por un rato (no es un problema de conexión). */
+    class RateLimited : java.io.IOException("GitHub limitó las consultas")
+
     private val appContext = context.applicationContext
 
     val installedVersionCode: Int
@@ -41,9 +44,42 @@ class Updater(context: Context) {
     val installedVersionName: String
         get() = appContext.packageManager.getPackageInfo(appContext.packageName, 0).versionName.orEmpty()
 
-    /** La última versión publicada, o null si no hay una más nueva que la instalada. */
+    /**
+     * La última versión publicada, o null si no hay una más nueva que la instalada. Si la API de
+     * GitHub no responde (sin iniciar sesión deja 60 consultas por hora por IP, y en los datos
+     * móviles muchos teléfonos comparten la misma), se averigua por la página de releases.
+     */
     suspend fun checkForUpdate(): Release? = withContext(Dispatchers.IO) {
-        parseRelease(getJson("$API/releases/latest") as JSONObject).takeIf { it.versionCode > installedVersionCode }
+        val latest = runCatching { parseRelease(getJson("$API/releases/latest") as JSONObject) }
+            .recoverCatching { api -> latestFromWeb() ?: throw api }
+            .getOrThrow()
+        latest.takeIf { it.versionCode > installedVersionCode }
+    }
+
+    /**
+     * Plan B sin la API: github.com/…/releases/latest redirige a la página de la última versión,
+     * y el APK siempre se llama stocktin.apk. Sin las novedades (esas solo las da la API).
+     */
+    private fun latestFromWeb(): Release? {
+        val connection = (URL("$RELEASES_PAGE/latest").openConnection() as HttpURLConnection).apply {
+            connectTimeout = 15_000
+            readTimeout = 15_000
+            instanceFollowRedirects = false
+        }
+        try {
+            val location = connection.getHeaderField("Location") ?: return null
+            val tag = location.substringAfterLast("/tag/", "").takeIf { it.isNotBlank() } ?: return null
+            return Release(
+                versionCode = versionCodeOf(tag) ?: return null,
+                versionName = tag.removePrefix("v"),
+                notes = emptyList(),
+                apkUrl = "$RELEASES_PAGE/download/$tag/stocktin.apk",
+                sizeBytes = 0,
+                publishedAt = null,
+            )
+        } finally {
+            connection.disconnect()
+        }
     }
 
     /** Las últimas versiones publicadas, la más nueva primero. */
@@ -138,7 +174,9 @@ class Updater(context: Context) {
             setRequestProperty("Accept", "application/vnd.github+json")
         }
         try {
-            if (connection.responseCode !in 200..299) error("GitHub respondió ${connection.responseCode}")
+            val code = connection.responseCode
+            if (code == 403 || code == 429) throw RateLimited()
+            if (code !in 200..299) error("GitHub respondió $code")
             val body = connection.inputStream.bufferedReader().use { it.readText() }
             return if (body.trimStart().startsWith("[")) JSONArray(body) else JSONObject(body)
         } finally {

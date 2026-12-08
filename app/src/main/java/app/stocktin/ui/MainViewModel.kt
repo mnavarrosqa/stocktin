@@ -604,6 +604,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Por qué no se pudo hablar con GitHub, sin echarle la culpa a la conexión si no es eso. */
+    private fun updateError(error: Throwable): String = when (error) {
+        is java.net.UnknownHostException, is java.net.ConnectException, is java.net.SocketTimeoutException ->
+            "No se pudo buscar actualizaciones: no hay conexión con GitHub."
+        is app.stocktin.update.Updater.RateLimited ->
+            "GitHub está limitando las consultas. Probá de nuevo en un rato."
+        else -> "No se pudo buscar actualizaciones (${error.message ?: "error de GitHub"})."
+    }
+
     // Ajustes
 
     fun setShowValue(value: Boolean) {
@@ -733,7 +742,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         }
                     }
                 }
-                .onFailure { if (manual) showMessage("No se pudo buscar actualizaciones. Revisá la conexión.") }
+                .onFailure { if (manual) showMessage(updateError(it)) }
             _checkingUpdates.value = false
         }
     }
