@@ -167,5 +167,5 @@ Los tests de cartera y backup también verifican saldo inicial, ventas por fecha
 ## Stocktin QA
 
 La variante `qa` se instala en paralelo a la oficial y no usa el actualizador de producción.
-Los pushes a ramas de prueba y builds manuales distribuyen `stocktin-qa-apk` únicamente con la firma QA permanente verificada. Los PR usan firma debug solo para CI sin distribuir APKs.
+Los pushes a ramas de prueba y builds manuales distribuyen `stocktin-qa-apk` con firma debug, sin configurar secrets. Los PR ejecutan CI sin distribuir APKs. El certificado puede cambiar entre compilaciones; exportá los datos de QA antes de reinstalar si Android no permite actualizar.
 Ver [instalación y casos de prueba](docs/qa/README.md).

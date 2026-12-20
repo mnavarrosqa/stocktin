@@ -57,42 +57,11 @@ jobs:
           name: stocktin-apk
           path: stocktin.apk
       # Las pruebas nunca usan la clave de producción ni publican un release.
-      - name: Prepare QA signing key
-        id: qa_signing
-        if: github.event_name != 'pull_request' && (github.event_name != 'push' || github.ref != 'refs/heads/main')
-        env:
-          QA_KEYSTORE_BASE64: ${{ secrets.STOCKTIN_QA_KEYSTORE_BASE64 }}
-          QA_KEYSTORE_PASSWORD: ${{ secrets.STOCKTIN_QA_KEYSTORE_PASSWORD }}
-          QA_CERT_SHA256: ${{ vars.STOCKTIN_QA_CERT_SHA256 }}
-        run: |
-          set -euo pipefail
-          if [ -z "$QA_KEYSTORE_BASE64$QA_KEYSTORE_PASSWORD$QA_CERT_SHA256" ]; then
-            echo "::warning::Firma permanente QA sin configurar. CI prueba con debug, pero no distribuye el APK."
-            echo "ready=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          if [ -z "$QA_KEYSTORE_BASE64" ] || [ -z "$QA_KEYSTORE_PASSWORD" ] || [ -z "$QA_CERT_SHA256" ]; then
-            echo "::error::Configuración QA incompleta. Se necesitan los dos secrets y la variable de huella."
-            exit 1
-          fi
-          umask 077
-          printf '%s' "$QA_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/stocktin-qa.p12"
-          EXPECTED=$(printf '%s' "$QA_CERT_SHA256" | tr -d ':' | tr '[:upper:]' '[:lower:]')
-          [[ "$EXPECTED" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::Huella QA inválida"; exit 1; }
-          ACTUAL=$(keytool -exportcert -alias stocktin-qa -storetype PKCS12 -keystore "$RUNNER_TEMP/stocktin-qa.p12" -storepass:env QA_KEYSTORE_PASSWORD | openssl dgst -sha256 -r | awk '{print $1}')
-          [ "$ACTUAL" = "$EXPECTED" ] || { echo "::error::La clave QA no coincide con el certificado configurado; no se distribuye"; exit 1; }
-          echo "STOCKTIN_QA_KEYSTORE_FILE=$RUNNER_TEMP/stocktin-qa.p12" >> "$GITHUB_ENV"
-          echo "ready=true" >> "$GITHUB_OUTPUT"
       - name: Build and test QA
         if: "!(github.event_name == 'push' && github.ref == 'refs/heads/main')"
-        env:
-          STOCKTIN_QA_KEYSTORE_PASSWORD: ${{ steps.qa_signing.outputs.ready == 'true' && secrets.STOCKTIN_QA_KEYSTORE_PASSWORD || '' }}
         run: ./gradlew testQaUnitTest assembleQa
       - name: Verify and package QA
         if: "!(github.event_name == 'push' && github.ref == 'refs/heads/main')"
-        env:
-          QA_SIGNING_READY: ${{ steps.qa_signing.outputs.ready }}
-          QA_CERT_SHA256: ${{ vars.STOCKTIN_QA_CERT_SHA256 }}
         run: |
           set -euo pipefail
           mkdir qa-package
@@ -100,12 +69,10 @@ jobs:
           TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
           APK=qa-package/stocktin-qa.apk
           "$TOOLS/apksigner" verify --print-certs "$APK" | tee qa-signature.txt
-          if [ "$QA_SIGNING_READY" = "true" ]; then
-            EXPECTED=$(printf '%s' "$QA_CERT_SHA256" | tr -d ':' | tr '[:upper:]' '[:lower:]')
-            ACTUAL=$(sed -nE 's/^.*certificate SHA-256 digest: ([0-9a-fA-F:]+).*$/\1/p' qa-signature.txt | tr -d ':' | tr '[:upper:]' '[:lower:]' | sort -u)
-            [ "$ACTUAL" = "$EXPECTED" ] || { echo "::error::Firma del APK QA distinta a la esperada"; exit 1; }
-            printf '%s\n' "$ACTUAL" > qa-package/CERT_SHA256.txt
-          fi
+          ACTUAL=$(sed -nE 's/^.*certificate SHA-256 digest: ([0-9a-fA-F:]+).*$/\1/p' qa-signature.txt | tr -d ':' | tr '[:upper:]' '[:lower:]' | sort -u)
+          [[ "$ACTUAL" =~ ^[0-9a-f]{64}$ ]]
+          printf '%s\n' "$ACTUAL" > qa-package/CERT_SHA256.txt
+          printf '%s\n' 'Firma debug: se puede instalar como QA independiente; Android puede rechazar actualizaciones si cambia el certificado. Exportá tus datos de QA antes de una eventual reinstalación. No desinstales Stocktin oficial.' > qa-package/SIGNING.txt
           "$TOOLS/aapt" dump badging "$APK" > qa-badging.txt
           grep -E "^package: name='app.stocktin.qa' .*versionName='[^']+-qa'" qa-badging.txt
           grep -F "application-label:'Stocktin QA'" qa-badging.txt
@@ -116,14 +83,11 @@ jobs:
           cp docs/qa/* qa-package/
           (cd qa-package && sha256sum stocktin-qa.apk > SHA256SUMS.txt)
       - uses: actions/upload-artifact@v4
-        if: steps.qa_signing.outputs.ready == 'true'
+        if: github.event_name != 'pull_request' && (github.event_name != 'push' || github.ref != 'refs/heads/main')
         with:
           name: stocktin-qa-apk
           path: qa-package/
           if-no-files-found: error
-      - name: Remove temporary QA signing key
-        if: always()
-        run: rm -f "$RUNNER_TEMP/stocktin-qa.p12"
       # Novedades: el título de cada PR (o commit) que entró desde la versión anterior. La app las muestra
       # en el aviso de actualización y después de actualizar.
       - name: Write release notes
