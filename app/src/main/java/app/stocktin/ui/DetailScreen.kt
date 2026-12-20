@@ -113,6 +113,7 @@ fun DetailScreen(viewModel: MainViewModel, symbol: String, inPane: Boolean = fal
     val holdings by viewModel.holdings.collectAsState()
     val notes by viewModel.notes.collectAsState()
     val trades by viewModel.trades.collectAsState()
+    val openingHoldings by viewModel.openingHoldings.collectAsState()
     val companyState by viewModel.company.collectAsState()
     val company = companyState?.takeIf { it.first == symbol }?.second
     var noteEditor by remember(symbol) { mutableStateOf(false) }
@@ -186,6 +187,7 @@ fun DetailScreen(viewModel: MainViewModel, symbol: String, inPane: Boolean = fal
                 onRemove = { viewModel.removeHolding(it) },
                 onDismiss = { holdingSheet = null },
                 trades = trades,
+                openingHoldings = openingHoldings,
                 onAddTrade = viewModel::addTrade,
                 onRemoveTrade = viewModel::removeTrade,
             )

@@ -95,14 +95,20 @@ búsqueda al lado.
 - **Notas por acción:** en el detalle, "Tus notas" para anotar por qué la compraste o a cuánto
   venderías.
 - **Copia de seguridad:** Ajustes → Tus datos → "Guardar una copia" baja un archivo con tus listas,
-  cartera, alertas y notas; "Recuperar una copia" lo vuelve a cargar (por ejemplo, en otro teléfono).
+  cartera, alertas, notas, operaciones e historial; "Recuperar una copia" valida el archivo y muestra
+  los conteos antes de reemplazar los datos (límite de 10 MB, copias v1 y v2). Si los datos actuales
+  son legibles, queda una copia previa que podés exportar en Ajustes → Tus datos → Guardar la copia anterior.
 - **Cartera día a día:** tocando "Tu cartera" se ve un gráfico de cuánto valía cada día (1M, 3M,
   1A o todo); se arma con lo que la app anota en cada actualización.
 - **Dólar:** en Mercados, el oficial, el CCL (calculado con Galicia, YPF, Pampa y Macro) y la brecha.
   Con pesos y dólares en la cartera, se ve también el total junto, con los pesos al CCL.
 - **Widget de cartera:** total, cambio de hoy, ganancia y las posiciones más grandes; respeta el ojito.
 - **Compras y ventas:** en "Tu posición", cargá cada operación con su fecha; el promedio y la ganancia
-  realizada se calculan solos, y en el gráfico se marcan las compras (▲) y las ventas (▼).
+  realizada se calculan solos, y en el gráfico se marcan las compras (▲) y las ventas (▼). Si ya
+  tenías una posición manual, se conserva como saldo inicial sin fecha; la primera operación no
+  la reemplaza. Las ventas que superen el saldo disponible (considerando las fechas) se rechazan.
+  Las compras del mismo día se consideran anteriores a las ventas. Borrar la última operación
+  vuelve al saldo manual inicial, o quita la posición si no había saldo inicial.
 - **Señales:** alertas cuando una acción toca su máximo o su mínimo de 52 semanas, o cruza su media
   de 200 días.
 - **Datos de la empresa:** P/E, ganancia por acción, dividendo y medias de 50 y 200 días; a qué se
@@ -119,8 +125,12 @@ búsqueda al lado.
 - Datos de **Yahoo Finance** (la misma fuente que su app), sin clave ni cuenta. La cotización
   completa (con pre/post) sale de `v7/finance/quote`; si falla, se arma con el gráfico del día
   (`v8/finance/chart`), que también da el minigráfico. Algunas bolsas tienen demora.
-- Las listas y las últimas cotizaciones se guardan en archivos de la app (`watchlists.json` y
-  `quotes.json`), así los widgets muestran algo aunque no haya conexión.
+- Los datos manuales se guardan juntos en `user-data.json` con reemplazo atómico; las últimas
+  cotizaciones en `quotes.json`. Al actualizar se leen los JSON anteriores y se conservan sin
+  modificarlos. Las discrepancias históricas no se recalculan automáticamente y se advierte al
+  revisar las operaciones. Una versión anterior no conoce el nuevo archivo: exportá tus datos
+  antes de volver atrás; las copias v2 contienen información adicional que las versiones antiguas
+  no interpretan. La app y los widgets conservan los datos sin conexión.
 - Widgets con [Jetpack Glance](https://developer.android.com/develop/ui/compose/glance);
   actualización en segundo plano con WorkManager.
 
@@ -133,7 +143,7 @@ app las muestra en el aviso de actualización.
 Todas las versiones se firman con la misma clave para que se instalen encima. La clave no está en
 el repo: va en los secrets de GitHub Actions `STOCKTIN_KEYSTORE_BASE64` (el `.p12` en base64) y
 `STOCKTIN_KEYSTORE_PASSWORD`. Sin ellos, `main` no publica nada (las demás ramas compilan con la
-clave de debug).
+clave de debug, sin preparar la clave oficial).
 
 ## Capturas de pantalla
 
@@ -151,3 +161,5 @@ widgets en varios tamaños y aspectos (`WidgetScreenshotTest`).
 
 Cubren lo que no depende de Android: lectura de las respuestas de Yahoo, pre/post, formatos de
 números, horario de la bolsa y guardado de listas y cotizaciones.
+
+Los tests de cartera y backup también verifican saldo inicial, ventas por fecha, eliminación, validación de archivos, migración legacy y guardado atómico.

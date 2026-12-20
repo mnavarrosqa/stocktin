@@ -75,6 +75,7 @@ import app.stocktin.data.ChartRange
 import app.stocktin.data.Format
 import app.stocktin.data.Holding
 import app.stocktin.data.Portfolio
+import app.stocktin.data.PortfolioLedger
 import app.stocktin.data.PortfolioTotal
 import app.stocktin.data.Position
 import app.stocktin.data.Quote
@@ -509,18 +510,20 @@ fun HoldingSheet(
     targets: List<HoldingTarget>,
     initial: Int,
     onSelect: (HoldingTarget) -> Unit,
-    onSave: (symbol: String, shares: Double, cost: Double) -> Unit,
-    onRemove: (symbol: String) -> Unit,
+    onSave: (symbol: String, shares: Double, cost: Double) -> Boolean,
+    onRemove: (symbol: String) -> Boolean,
     onDismiss: () -> Unit,
     trades: List<Trade> = emptyList(),
-    onAddTrade: (symbol: String, date: String, shares: Double, price: Double, buy: Boolean) -> Unit = { _, _, _, _, _ -> },
-    onRemoveTrade: (Trade) -> Unit = {},
+    openingHoldings: Map<String, Holding> = emptyMap(),
+    onAddTrade: (symbol: String, date: String, shares: Double, price: Double, buy: Boolean) -> String? = { _, _, _, _, _ -> null },
+    onRemoveTrade: (Trade) -> String? = { null },
 ) {
     var selected by remember { mutableStateOf(initial.coerceIn(0, targets.lastIndex)) }
     var tradeDialog by remember { mutableStateOf<Boolean?>(null) }
+    var tradeError by remember(selected) { mutableStateOf<String?>(null) }
     val target = targets.getOrElse(selected) { targets.first() }
-    var sharesText by remember(selected) { mutableStateOf(target.holding?.shares?.let(::shares).orEmpty()) }
-    var costText by remember(selected, target.price != null) {
+    var sharesText by remember(selected, target.holding) { mutableStateOf(target.holding?.shares?.let { if (target.currency == "ARS") shares(it).replace(".", ",") else shares(it) }.orEmpty()) }
+    var costText by remember(selected, target.holding, target.price != null) {
         mutableStateOf((target.holding?.cost ?: target.price)?.let { if (target.currency == "ARS") Format.pesos(it) else plainPrice(it) }.orEmpty())
     }
     val local = target.currency == "ARS"
@@ -596,18 +599,26 @@ fun HoldingSheet(
             )
             Button(
                 onClick = {
-                    if (shares != null && cost != null) onSave(target.symbol, shares, cost)
-                    onDismiss()
+                    if (shares != null && cost != null && onSave(target.symbol, shares, cost)) onDismiss()
                 },
                 enabled = shares != null && cost != null,
                 modifier = Modifier.fillMaxWidth().height(52.dp),
             ) { Text("Guardar") }
             } else {
                 // Con operaciones cargadas, la cantidad y el promedio salen de ellas.
-                val summary = Trades.summarize(target.symbol, targetTrades)
+                val opening = openingHoldings[target.symbol]
+                val summary = Trades.summarize(target.symbol, targetTrades, opening)
                 Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text("Según tus operaciones", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                        if (!PortfolioLedger.isConsistent(target.symbol, targetTrades, opening, target.holding)) {
+                            Text("La posición guardada y las operaciones anteriores no coinciden. Revisá el historial antes de agregar otra operación.",
+                                color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                        }
+                        opening?.let {
+                            Text("Saldo inicial: ${shownShares(it.shares)} a ${Format.price(it.cost, target.currency)} de promedio (sin fecha)",
+                                style = MaterialTheme.typography.bodySmall)
+                        }
                         Text(
                             summary.holding?.let { "${shares(it.shares)} a ${Format.price(it.cost, target.currency)} de promedio" } ?: "Vendiste todo",
                             style = MaterialTheme.typography.titleMedium.tabular(),
@@ -637,16 +648,18 @@ fun HoldingSheet(
                         Text("${shares(trade.shares)} × ${Format.price(trade.price, target.currency)}", style = MaterialTheme.typography.bodyMedium.tabular())
                         Text(tradeDate(trade.date), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    IconButton(onClick = { onRemoveTrade(trade) }) { Icon(Icons.Filled.Close, "Borrar operación") }
+                    IconButton(onClick = { tradeError = onRemoveTrade(trade) }) { Icon(Icons.Filled.Close, "Borrar operación") }
                 }
             }
             if (targetTrades.isEmpty()) {
                 Text(
-                    "Si cargás cada compra y venta con su fecha, el precio promedio se calcula solo y se marcan en el gráfico.",
+                    if (target.holding != null) "Tu posición manual se conserva como saldo inicial sin fecha. Las compras y ventas se suman o restan a ese saldo."
+                    else "Si cargás cada compra y venta con su fecha, el precio promedio se calcula solo y se marcan en el gráfico.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+            tradeError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = { tradeDialog = true }, modifier = Modifier.weight(1f)) { Text("+ Compra") }
                 OutlinedButton(onClick = { tradeDialog = false }, modifier = Modifier.weight(1f)) { Text("+ Venta") }
@@ -654,8 +667,7 @@ fun HoldingSheet(
             if (target.holding != null && targetTrades.isEmpty()) {
                 TextButton(
                     onClick = {
-                        onRemove(target.symbol)
-                        onDismiss()
+                        if (onRemove(target.symbol)) onDismiss()
                     },
                     modifier = Modifier.align(Alignment.CenterHorizontally),
                 ) { Text("Sacar de la cartera", color = MaterialTheme.colorScheme.error) }
@@ -672,6 +684,7 @@ fun HoldingSheet(
             buy = buy,
             local = local,
             price = target.price,
+            opening = target.holding?.takeIf { trades.none { t -> t.symbol == target.symbol } },
             onSave = { date, q, p -> onAddTrade(target.symbol, date, q, p, buy) },
             onDismiss = { tradeDialog = null },
         )
@@ -685,9 +698,11 @@ private fun tradeDate(date: String): String = runCatching {
 /** Cargar una compra o una venta: el día, cuántas y a qué precio. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun TradeDialog(buy: Boolean, local: Boolean, price: Double?, onSave: (date: String, shares: Double, price: Double) -> Unit, onDismiss: () -> Unit) {
+private fun TradeDialog(buy: Boolean, local: Boolean, price: Double?, opening: Holding?,
+    onSave: (date: String, shares: Double, price: Double) -> String?, onDismiss: () -> Unit) {
     var date by remember { mutableStateOf(java.time.LocalDate.now()) }
     var picking by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
     var sharesText by remember { mutableStateOf("") }
     var priceText by remember { mutableStateOf(price?.let { if (local) Format.pesos(it) else plainPrice(it) }.orEmpty()) }
     val shares = Alerts.parsePrice(sharesText, pesos = local)
@@ -697,6 +712,8 @@ private fun TradeDialog(buy: Boolean, local: Boolean, price: Double?, onSave: (d
         title = { Text(if (buy) "Nueva compra" else "Nueva venta") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (opening != null) Text("Se usa tu posición actual como saldo inicial, sin inventar una fecha de compra.",
+                    style = MaterialTheme.typography.bodySmall)
                 OutlinedButton(onClick = { picking = true }, modifier = Modifier.fillMaxWidth()) { Text("Fecha: " + tradeDate(date.toString())) }
                 OutlinedTextField(
                     value = sharesText,
@@ -714,13 +731,16 @@ private fun TradeDialog(buy: Boolean, local: Boolean, price: Double?, onSave: (d
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     modifier = Modifier.fillMaxWidth(),
                 )
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
             }
         },
         confirmButton = {
             TextButton(
                 onClick = {
-                    if (shares != null && unit != null) onSave(date.toString(), shares, unit)
-                    onDismiss()
+                    if (shares != null && unit != null) {
+                        error = onSave(date.toString(), shares, unit)
+                        if (error == null) onDismiss()
+                    }
                 },
                 enabled = shares != null && unit != null,
             ) { Text("Guardar") }

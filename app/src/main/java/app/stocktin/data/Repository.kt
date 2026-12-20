@@ -28,31 +28,41 @@ class Repository private constructor(private val context: Context) {
     private val settings = Settings(context)
     private val refreshLock = Mutex()
 
-    private val _lists = MutableStateFlow(loadLists())
+    private val userStore = UserDataStore(context.filesDir)
+    private val loaded = runCatching { userStore.load() ?: userStore.loadLegacy() }
+    // No pisar un archivo dañado con valores vacíos. La recuperación explícita sí está permitida.
+    private val _dataReadError = MutableStateFlow(loaded.exceptionOrNull()?.let {
+        "No se pudieron leer todos tus datos. Se muestran datos anteriores; recuperá una copia para volver a editarlos."
+    })
+    val dataReadError = _dataReadError.asStateFlow()
+    private val _hasRecovery = MutableStateFlow(userStore.hasRecovery())
+    val hasRecovery = _hasRecovery.asStateFlow()
+
+    private var userData = loaded.getOrElse { fallbackLegacyData() }
+
+    private val _lists = MutableStateFlow(userData.lists)
     val lists: StateFlow<List<Watchlist>> = _lists.asStateFlow()
 
     private val _quotes = MutableStateFlow(loadQuotes())
     val quotes: StateFlow<Map<String, Quote>> = _quotes.asStateFlow()
 
-    private val _alerts = MutableStateFlow(loadAlerts())
-    /** Alertas de precio que todavía no se cumplieron. */
+    private val _alerts = MutableStateFlow(userData.alerts)
     val alerts: StateFlow<List<Alert>> = _alerts.asStateFlow()
 
-    private val _holdings = MutableStateFlow(loadHoldings())
-    /** La cartera: lo que tenés de cada símbolo. */
+    private val _holdings = MutableStateFlow(userData.holdings.associateBy { it.symbol })
     val holdings: StateFlow<Map<String, Holding>> = _holdings.asStateFlow()
 
-    private val _notes = MutableStateFlow(loadNotes())
-    /** Tus notas por símbolo (por qué la compraste, a cuánto venderías…). */
+    private val _notes = MutableStateFlow(userData.notes)
     val notes: StateFlow<Map<String, String>> = _notes.asStateFlow()
 
-    private val _history = MutableStateFlow(runCatching { PortfolioHistory.fromJson(historyFile.readText()) }.getOrDefault(emptyMap()))
-    /** Lo que valía la cartera cada día, por moneda. */
+    private val _history = MutableStateFlow(userData.history)
     val history: StateFlow<Map<String, Map<String, Double>>> = _history.asStateFlow()
 
-    private val _trades = MutableStateFlow(runCatching { Trades.fromJson(tradesFile.readText()) }.getOrDefault(emptyList()))
-    /** Tus compras y ventas (si las cargaste una por una). */
+    private val _trades = MutableStateFlow(userData.trades)
     val trades: StateFlow<List<Trade>> = _trades.asStateFlow()
+
+    private val _openingHoldings = MutableStateFlow(userData.openingHoldings.associateBy { it.symbol })
+    val openingHoldings = _openingHoldings.asStateFlow()
 
     private val _economy = MutableStateFlow(loadCalendar())
     /** La agenda económica de EE.UU. (Fed, inflación, empleo, PBI). */
@@ -148,7 +158,7 @@ class Repository private constructor(private val context: Context) {
     /** Deja los símbolos de la lista en el orden de [symbols] (después de arrastrar y soltar). */
     fun setOrder(listId: String, symbols: List<String>) = editList(listId) { list ->
         // Por las dudas, se conservan los que no vinieron y se descartan los que no estaban.
-        val ordered = symbols.filter { it in list.symbols }
+        val ordered = symbols.distinct().filter { it in list.symbols }
         list.copy(symbols = ordered + list.symbols.filterNot { it in ordered })
     }
 
@@ -207,7 +217,9 @@ class Repository private constructor(private val context: Context) {
      * Devuelve las alertas que se cumplieron con las últimas cotizaciones: las de precio se borran y
      * las de movimiento quedan marcadas para no volver a sonar hoy.
      */
+    @Synchronized
     fun takeReachedAlerts(today: String = java.time.LocalDate.now().toString()): List<Pair<Alert, Quote>> {
+        if (_dataReadError.value != null) return emptyList()
         val reached = Alerts.reached(_alerts.value, _quotes.value, today)
         if (reached.isNotEmpty()) {
             val ids = reached.map { it.first.id }.toSet()
@@ -276,118 +288,125 @@ class Repository private constructor(private val context: Context) {
             ?: runCatching { Agenda.parse(context.assets.open("calendar.json").bufferedReader().use { it.readText() }) }
                 .getOrDefault(emptyList())
 
-    /** Guarda la nota de [symbol]; vacía, la borra. */
+    /** Se publica el estado nuevo solo después de persistir toda la transacción. */
+    private fun publish(data: BackupData) {
+        userData = data
+        _lists.value = data.lists
+        _alerts.value = data.alerts
+        _holdings.value = data.holdings.associateBy { it.symbol }
+        _notes.value = data.notes
+        _history.value = data.history
+        _trades.value = data.trades
+        _openingHoldings.value = data.openingHoldings.associateBy { it.symbol }
+    }
+
+    /** Llamar con el monitor del repositorio tomado. */
+    private fun commitUserData(data: BackupData) {
+        check(_dataReadError.value == null) { "Recuperá una copia para volver a editar tus datos" }
+        if (data == userData) return
+        userStore.save(data)
+        publish(data)
+    }
+
     @Synchronized
     fun setNote(symbol: String, text: String) {
-        val updated = if (text.isBlank()) _notes.value - symbol else _notes.value + (symbol to text.trim())
-        _notes.value = updated
-        writeAtomically(notesFile, JSONObject(updated).toString())
+        val updated = if (text.isBlank()) userData.notes - symbol else userData.notes + (symbol to text.trim())
+        commitUserData(userData.copy(notes = updated))
     }
 
-    private fun loadNotes(): Map<String, String> = runCatching {
-        val o = JSONObject(notesFile.readText())
-        o.keys().asSequence().associateWith { o.getString(it) }
-    }.getOrDefault(emptyMap())
-
-    /** Suma una compra o venta y recalcula la posición de ese símbolo. */
-    fun addTrade(trade: Trade) = editTrades(trade.symbol) { it + trade }
-
-    fun removeTrade(trade: Trade) = editTrades(trade.symbol) { list -> list.filterNot { it.id == trade.id } }
-
-    /** Con operaciones cargadas, la posición sale de ellas (cantidad y precio promedio). */
+    /** Suma una compra o venta, guardando las operaciones y la posición juntas. */
     @Synchronized
-    private fun editTrades(symbol: String, change: (List<Trade>) -> List<Trade>) {
-        val updated = change(_trades.value)
-        _trades.value = updated
-        writeAtomically(tradesFile, Trades.toJson(updated))
-        if (updated.none { it.symbol == symbol }) return
-        val holding = Trades.summarize(symbol, updated).holding
-        editHoldings { holdings -> if (holding == null) holdings - symbol else holdings + (symbol to holding) }
-    }
+    fun addTrade(trade: Trade) = commitUserData(PortfolioLedger.add(userData, trade))
+
+    @Synchronized
+    fun removeTrade(trade: Trade) = commitUserData(PortfolioLedger.remove(userData, trade))
 
     /** Anota lo que vale hoy la cartera (después de cada actualización). */
     @Synchronized
     fun recordHistory() {
-        val totals = Portfolio.totals(_holdings.value.values, _quotes.value)
+        if (_dataReadError.value != null) return
+        val totals = Portfolio.totals(userData.holdings, _quotes.value)
         val values = totals.mapNotNull { t -> t.currency?.let { it to t.position.value } }.toMap()
         if (values.isEmpty()) return
-        val updated = PortfolioHistory.record(_history.value, java.time.LocalDate.now().toString(), values)
-        _history.value = updated
-        writeAtomically(historyFile, PortfolioHistory.toJson(updated))
+        val updated = PortfolioHistory.record(userData.history, java.time.LocalDate.now().toString(), values)
+        commitUserData(userData.copy(history = updated))
     }
 
-    /** La copia de seguridad de todo lo que cargaste. */
-    fun exportBackup(): String = Backup.toJson(
-        BackupData(_lists.value, _holdings.value.values.toList(), _alerts.value, _notes.value, _trades.value, _history.value),
-        exportedAt = java.time.OffsetDateTime.now().toString(),
-    )
+    @Synchronized
+    fun exportBackup(): String {
+        check(_dataReadError.value == null) { "No se pudieron leer todos tus datos; no se generó una copia incompleta" }
+        return Backup.toJson(userData, java.time.OffsetDateTime.now().toString())
+    }
 
-    /** Reemplaza listas, cartera, alertas y notas por las de la copia. Devuelve qué se recuperó. */
-    fun importBackup(text: String): BackupData {
-        val data = Backup.fromJson(text)
-        if (data.lists.isNotEmpty()) editLists { data.lists }
-        editHoldings { data.holdings.associateBy { it.symbol } }
-        editAlerts { data.alerts }
-        synchronized(this) {
-            _notes.value = data.notes
-            writeAtomically(notesFile, JSONObject(data.notes).toString())
-            _trades.value = data.trades
-            writeAtomically(tradesFile, Trades.toJson(data.trades))
-            if (data.history.isNotEmpty()) {
-                _history.value = data.history
-                writeAtomically(historyFile, PortfolioHistory.toJson(data.history))
-            }
-        }
+    @Synchronized
+    fun exportRecovery(): String = userStore.recoveryText()
+
+    /** Reemplaza la instantánea completa, conservando una copia de recuperación de la anterior. */
+    @Synchronized
+    fun importBackup(data: BackupData): BackupData {
+        userStore.restore(userData, data, preserveUnreadable = _dataReadError.value != null)
+        publish(data)
+        _dataReadError.value = null
+        _hasRecovery.value = userStore.hasRecovery()
         return data
     }
 
-    /** Guarda lo que tenés de [symbol]; con 0 unidades lo saca de la cartera. */
-    fun setHolding(symbol: String, shares: Double, cost: Double) = editHoldings { holdings ->
-        if (shares <= 0) holdings - symbol else holdings + (symbol to Holding(symbol, shares, cost))
+    /** Solo las posiciones manuales son editables directamente. */
+    @Synchronized
+    fun setHolding(symbol: String, shares: Double, cost: Double) {
+        require(symbol.isNotBlank() && shares.isFinite() && shares >= 0 && cost.isFinite() && (shares == 0.0 || cost > 0)) {
+            "Ingresá una cantidad y un precio válidos"
+        }
+        require(userData.trades.none { it.symbol == symbol }) { "Editá las operaciones de esta posición" }
+        val holdings = userData.holdings.filterNot { it.symbol == symbol } +
+            listOfNotNull(Holding(symbol, shares, cost).takeIf { shares > 0 })
+        commitUserData(userData.copy(holdings = holdings))
     }
 
-    /** Corrige los promedios en pesos mal leídos (ver [Portfolio.fixMistypedPesos]); devuelve los corregidos. */
+    /** La migración antigua nunca cambia una posición calculada desde operaciones. */
+    @Synchronized
     fun fixMistypedPesos(): List<Holding> {
-        val fixed = _holdings.value.values.mapNotNull { Portfolio.fixMistypedPesos(it, _quotes.value[it.symbol]) }
-        if (fixed.isNotEmpty()) editHoldings { holdings -> holdings + fixed.associateBy { it.symbol } }
+        if (_dataReadError.value != null) return emptyList()
+        val tradedSymbols = userData.trades.map { it.symbol }.toSet()
+        val fixed = userData.holdings.filterNot { it.symbol in tradedSymbols }
+            .mapNotNull { Portfolio.fixMistypedPesos(it, _quotes.value[it.symbol]) }
+        if (fixed.isNotEmpty()) {
+            val bySymbol = fixed.associateBy { it.symbol }
+            commitUserData(userData.copy(holdings = userData.holdings.map { bySymbol[it.symbol] ?: it }))
+        }
         return fixed
     }
 
-    fun removeHolding(symbol: String) = editHoldings { it - symbol }
-
     @Synchronized
-    private fun editHoldings(change: (Map<String, Holding>) -> Map<String, Holding>) {
-        val updated = change(_holdings.value)
-        _holdings.value = updated
-        writeAtomically(holdingsFile, Portfolio.toJson(updated.values))
+    fun removeHolding(symbol: String) {
+        require(userData.trades.none { it.symbol == symbol }) { "Editá las operaciones de esta posición" }
+        commitUserData(userData.copy(holdings = userData.holdings.filterNot { it.symbol == symbol }))
     }
 
-    private fun loadHoldings(): Map<String, Holding> =
-        runCatching { Portfolio.fromJson(holdingsFile.readText()) }.getOrDefault(emptyList()).associateBy { it.symbol }
-
     @Synchronized
-    private fun editAlerts(change: (List<Alert>) -> List<Alert>) {
-        val updated = change(_alerts.value)
-        _alerts.value = updated
-        writeAtomically(alertsFile, Alerts.toJson(updated))
-    }
-
-    private fun loadAlerts(): List<Alert> =
-        runCatching { Alerts.fromJson(alertsFile.readText()) }.getOrDefault(emptyList())
+    private fun editAlerts(change: (List<Alert>) -> List<Alert>) =
+        commitUserData(userData.copy(alerts = change(userData.alerts)))
 
     private fun editList(id: String, change: (Watchlist) -> Watchlist) =
         editLists { lists -> lists.map { if (it.id == id) change(it) else it } }
 
     @Synchronized
-    private fun editLists(change: (List<Watchlist>) -> List<Watchlist>) {
-        val updated = change(_lists.value)
-        _lists.value = updated
-        writeAtomically(listsFile, Storage.listsToJson(updated))
-    }
+    private fun editLists(change: (List<Watchlist>) -> List<Watchlist>) =
+        commitUserData(userData.copy(lists = change(userData.lists)))
 
-    private fun loadLists(): List<Watchlist> =
-        runCatching { Storage.listsFromJson(listsFile.readText()) }.getOrNull()?.takeIf { it.isNotEmpty() }
-            ?: Storage.DEFAULT_LISTS
+    /** Solo para mostrar datos legibles en modo de recuperación; no permite editarlos. */
+    private fun fallbackLegacyData(): BackupData = BackupData(
+        lists = runCatching { Storage.listsFromJson(listsFile.readText()) }.getOrNull()?.takeIf { it.isNotEmpty() }
+            ?: Storage.DEFAULT_LISTS,
+        holdings = runCatching { Portfolio.fromJson(holdingsFile.readText()) }.getOrDefault(emptyList()),
+        alerts = runCatching { Alerts.fromJson(alertsFile.readText()) }.getOrDefault(emptyList()),
+        notes = runCatching {
+            val o = JSONObject(notesFile.readText())
+            o.keys().asSequence().associateWith { o.getString(it) }
+        }.getOrDefault(emptyMap()),
+        trades = runCatching { Trades.fromJson(tradesFile.readText()) }.getOrDefault(emptyList()),
+        history = runCatching { PortfolioHistory.fromJson(historyFile.readText()) }.getOrDefault(emptyMap()),
+    )
 
     private fun loadQuotes(): Map<String, Quote> =
         runCatching { Storage.quotesFromJson(quotesFile.readText()) }.getOrDefault(emptyList()).associateBy { it.symbol }
@@ -396,9 +415,7 @@ class Repository private constructor(private val context: Context) {
     private fun saveQuotes() = writeAtomically(quotesFile, Storage.quotesToJson(_quotes.value.values))
 
     private fun writeAtomically(file: File, text: String) {
-        val tmp = File(file.parentFile, file.name + ".tmp")
-        tmp.writeText(text)
-        tmp.renameTo(file)
+        UserDataStore.writeAtomically(file, text)
     }
 
     companion object {

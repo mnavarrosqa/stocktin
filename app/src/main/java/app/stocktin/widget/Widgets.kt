@@ -57,12 +57,15 @@ object Widgets {
         val result = repository.refresh((symbolsInUse(context) + extra).distinct())
         // Sin permiso de notificaciones las alertas no se consumen: si no, se cumplían y se borraban
         // sin que nadie se enterara.
-        if (result.isSuccess) repository.recordHistory()
-        if (result.isSuccess && AlertNotifier.canNotify(context)) AlertNotifier.notify(context, repository.takeReachedAlerts())
+        val saved = if (result.isSuccess) runCatching {
+            repository.recordHistory()
+            if (AlertNotifier.canNotify(context)) AlertNotifier.notify(context, repository.takeReachedAlerts())
+            Unit
+        } else result
         repository.refreshCalendar()
         AgendaNotifier.notifyToday(context)
         updateAll(context)
-        return result
+        return saved
     }
 }
 

@@ -74,6 +74,8 @@ import androidx.fragment.app.FragmentActivity
 import app.stocktin.alerts.AlertNotifier
 import app.stocktin.security.AppLock
 import app.stocktin.data.Alert
+import app.stocktin.data.Backup
+import app.stocktin.data.PortfolioLedger
 import app.stocktin.data.Format
 import app.stocktin.data.Quote
 import app.stocktin.update.Release
@@ -111,23 +113,32 @@ fun SettingsScreen(viewModel: MainViewModel, onUpdate: () -> Unit, bottomPadding
     val alerts by viewModel.alerts.collectAsState()
     val agendaNotifications by viewModel.agendaNotifications.collectAsState()
     val appLock by viewModel.appLock.collectAsState()
+    val preview by viewModel.backupPreview.collectAsState()
+    val backupBusy by viewModel.backupBusy.collectAsState()
+    val hasRecovery by viewModel.hasRecovery.collectAsState()
+    val dataReadError by viewModel.dataReadError.collectAsState()
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
-        uri?.let(viewModel::exportBackup)
+        uri?.let { viewModel.exportBackup(it) }
     }
-    var pendingImport by remember { mutableStateOf<android.net.Uri?>(null) }
-    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> pendingImport = uri }
-    pendingImport?.let { uri ->
+    val recoveryLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        uri?.let { viewModel.exportBackup(it, recovery = true) }
+    }
+    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let(viewModel::prepareBackup)
+    }
+    preview?.let { data ->
+        val inconsistent = remember(data) { PortfolioLedger.inconsistentSymbols(data) }
         AlertDialog(
-            onDismissRequest = { pendingImport = null },
+            onDismissRequest = viewModel::cancelBackup,
             title = { Text("¿Recuperar la copia?") },
-            text = { Text("Se reemplazan tus listas, tu cartera, tus alertas y tus notas por las de la copia.") },
-            confirmButton = {
-                TextButton(onClick = {
-                    viewModel.importBackup(uri)
-                    pendingImport = null
-                }) { Text("Recuperar") }
+            text = {
+                Text("La copia contiene ${Backup.summary(data)}. Se reemplazan todos tus datos; las secciones vacías también. Se guarda una copia anterior si tus datos actuales son legibles." +
+                    if (inconsistent.isNotEmpty()) "\n\nHay posiciones anteriores con discrepancias (${inconsistent.size}). Se conservarán sin recalcular; revisá sus operaciones." else "")
             },
-            dismissButton = { TextButton(onClick = { pendingImport = null }) { Text("Cancelar") } },
+            confirmButton = {
+                TextButton(onClick = viewModel::confirmBackup, enabled = !backupBusy) { Text("Recuperar") }
+            },
+            dismissButton = { TextButton(onClick = viewModel::cancelBackup, enabled = !backupBusy) { Text("Cancelar") } },
         )
     }
     val quotes by viewModel.quotes.collectAsState()
@@ -299,12 +310,22 @@ fun SettingsScreen(viewModel: MainViewModel, onUpdate: () -> Unit, bottomPadding
             }
 
             Section("Tus datos") {
-                LinkRow(Icons.Filled.Share, "Guardar una copia", "Listas, cartera, alertas y notas, en un archivo") {
+                dataReadError?.let {
+                    Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(16.dp))
+                }
+                if (backupBusy) Text("Procesando copia…", modifier = Modifier.padding(16.dp), style = MaterialTheme.typography.bodySmall)
+                LinkRow(Icons.Filled.Share, "Guardar una copia", "Listas, cartera, operaciones, historial, alertas y notas") {
                     exportLauncher.launch("stocktin-copia-${java.time.LocalDate.now()}.json")
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                 LinkRow(Icons.Filled.Refresh, "Recuperar una copia", "Por ejemplo, al cambiar de teléfono") {
-                    importLauncher.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
+                    if (!backupBusy) importLauncher.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
+                }
+                if (hasRecovery) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    LinkRow(Icons.Filled.Share, "Guardar la copia anterior", "Datos previos a la última recuperación") {
+                        recoveryLauncher.launch("stocktin-antes-de-recuperar.json")
+                    }
                 }
                 Text(
                     "Todo lo que cargás queda solo en este teléfono. Guardá una copia de vez en cuando (en Drive o mandándotela) para no perderlo.",

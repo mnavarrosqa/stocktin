@@ -24,25 +24,52 @@ data class TradeSummary(
 object Trades {
 
     /**
-     * Repasa las operaciones por fecha con el método del precio promedio: cada compra mueve el
-     * promedio; cada venta no lo toca y suma (o resta) a la ganancia realizada. Si se vende más de
-     * lo que se tenía, se vende lo que hay.
+     * Promedio ponderado por fecha (compras antes que ventas del mismo día).
+     * Un saldo inicial manual precede a las operaciones, sin inventarle una fecha.
+     * El modo tolerante se conserva para mostrar historiales antiguos; los cambios
+     * nuevos se validan estrictamente, sin recortar ventas.
      */
-    fun summarize(symbol: String, trades: List<Trade>): TradeSummary {
-        var shares = 0.0
-        var cost = 0.0
+    fun summarize(
+        symbol: String,
+        trades: List<Trade>,
+        opening: Holding? = null,
+        strict: Boolean = false,
+    ): TradeSummary {
+        var shares = opening?.shares ?: 0.0
+        var cost = opening?.cost ?: 0.0
         var realized = 0.0
+        if (strict && opening != null) require(opening.symbol == symbol && shares > 0 && shares.isFinite() && cost > 0 && cost.isFinite()) {
+            "Saldo inicial inválido"
+        }
         trades.filter { it.symbol == symbol }.sortedWith(compareBy({ it.date }, { !it.buy })).forEach { t ->
+            if (strict) {
+                require(t.shares > 0 && t.shares.isFinite() && t.price > 0 && t.price.isFinite()) {
+                    "Cantidad o precio inválido en una operación de $symbol"
+                }
+                require(runCatching { java.time.LocalDate.parse(t.date) }.isSuccess) {
+                    "Fecha inválida en una operación de $symbol"
+                }
+            }
             if (t.buy) {
-                cost = (shares * cost + t.shares * t.price) / (shares + t.shares)
-                shares += t.shares
+                val total = shares + t.shares
+                cost = (shares / total) * cost + (t.shares / total) * t.price
+                shares = total
             } else {
+                // Tolera solo ruido de redondeo, no una sobreventa real.
+                val tolerance = kotlin.math.abs(shares) * 1e-12
+                require(!strict || t.shares <= shares + tolerance) {
+                    "No tenés suficientes unidades de $symbol para la venta del ${t.date}"
+                }
                 val sold = minOf(t.shares, shares)
                 realized += sold * (t.price - cost)
                 shares -= sold
+                if (shares <= tolerance) shares = 0.0
+            }
+            if (strict) require(shares.isFinite() && cost.isFinite() && realized.isFinite()) {
+                "El resultado de la operación está fuera de rango"
             }
         }
-        val holding = if (shares > 1e-9) Holding(symbol, shares, cost) else null
+        val holding = if (shares > 0.0) Holding(symbol, shares, cost) else null
         return TradeSummary(holding, realized)
     }
 
