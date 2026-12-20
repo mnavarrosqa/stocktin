@@ -4,6 +4,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
@@ -48,15 +50,16 @@ object YahooApi {
                 async { gate.withPermit { runCatching { chart(symbol, "1d", "5m", prePost = true) }.getOrNull() } }
             }.awaitAll()
             val bySymbol = full.await()
+            currentCoroutineContext().ensureActive()
             symbols.mapIndexedNotNull { i, symbol ->
                 val chart = charts[i]
                 val quote = bySymbol[symbol]
                 when {
                     quote != null -> quote.copy(spark = chart?.let(YahooParser::regularSession).orEmpty())
-                    chart != null -> YahooParser.quoteFromChart(chart)
+                    chart != null && chart.symbol == symbol -> YahooParser.quoteFromChart(chart)
                     else -> null
                 }
-            }.also { if (it.isEmpty()) throw IOException("No se pudo conectar con Yahoo Finance") }
+            }.filter(QuoteQuality::valid).also { if (it.isEmpty()) throw IOException("No se recibieron cotizaciones válidas de Yahoo Finance") }
         }
     }
 

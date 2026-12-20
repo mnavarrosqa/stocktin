@@ -1,6 +1,7 @@
 package app.stocktin.data
 
 import android.content.Context
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -92,35 +93,30 @@ class Repository private constructor(private val context: Context) {
     /** Todos los símbolos de todas las listas, sin repetir. */
     fun allSymbols(): List<String> = _lists.value.flatMap { it.symbols }.distinct()
 
-    /** Trae las cotizaciones de [symbols] (o de todas las listas), de a una actualización por vez. */
-    suspend fun refresh(symbols: List<String> = allSymbols()): Result<Unit> {
-        if (symbols.isEmpty()) return Result.success(Unit)
+    /** Trae las cotizaciones de [symbols] y distingue una respuesta parcial de una completa. */
+    suspend fun refresh(symbols: List<String> = allSymbols()): Result<QuoteRefresh> {
+        val requested = symbols.toSet()
+        if (requested.isEmpty()) return Result.success(QuoteRefresh(emptySet(), emptyMap()))
         return refreshLock.withLock {
             _refreshing.value = true
             try {
-                val fresh = YahooApi.quotes(symbols)
-                // Si la cotización vino del gráfico (sin fecha de balance), se conserva la que había.
-                _quotes.update { old ->
-                    old + fresh.associate { q ->
-                        val before = old[q.symbol]
-                        val withEarnings = if (q.earningsTime == null) q.copy(earningsTime = before?.earningsTime, earningsEstimate = before?.earningsEstimate == true) else q
-                        // Si esta vez falló el gráfico del día, queda el minigráfico que había.
-                        val withSpark = if (withEarnings.spark.isEmpty()) withEarnings.copy(spark = before?.spark.orEmpty()) else withEarnings
-                        // Si vino del gráfico (sin P/E ni medias), quedan los datos de la vez anterior.
-                        q.symbol to if (withSpark.avg200 == null && before != null) {
-                            withSpark.copy(pe = before.pe, eps = before.eps, dividendYield = before.dividendYield, avg50 = before.avg50, avg200 = before.avg200)
-                        } else {
-                            withSpark
-                        }
-                    }
-                }
-                saveQuotes()
+                val incoming = YahooApi.quotes(requested.toList())
                 val now = System.currentTimeMillis()
-                settings.lastRefresh = now
-                _lastRefresh.value = now
-                _lastError.value = null
-                Result.success(Unit)
+                val report = mergeQuotes(requested, incoming, now, markMissing = true)
+                val active = (allSymbols() + _holdings.value.keys + _alerts.value.map { it.symbol }).toSet()
+                if (report.complete && report.received.keys.containsAll(active)) {
+                    settings.lastRefresh = now
+                    _lastRefresh.value = now
+                }
+                _lastError.value = if (report.complete) null
+                    else "Actualización parcial: ${report.missing.size} sin respuesta"
+                if (report.received.isEmpty()) Result.failure(java.io.IOException("No se recibieron cotizaciones válidas"))
+                else Result.success(report)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
+                // Una caída total conserva los últimos valores pero los marca como caché.
+                runCatching { mergeQuotes(requested, emptyList(), System.currentTimeMillis(), markMissing = true) }
                 _lastError.value = e.message ?: "Sin conexión"
                 Result.failure(e)
             } finally {
@@ -129,18 +125,32 @@ class Repository private constructor(private val context: Context) {
         }
     }
 
-    /** Guarda cotizaciones sin minigráfico (por ejemplo, de las que más se mueven) sin perder el que ya había. */
-    fun putQuotes(fresh: List<Quote>) {
-        if (fresh.isEmpty()) return
-        _quotes.update { old -> old + fresh.associate { q -> q.symbol to q.copy(spark = q.spark.ifEmpty { old[q.symbol]?.spark.orEmpty() }) } }
-        saveQuotes()
+    /** Unifica el dato recibido con la caché sin reemplazar precios por respuestas inválidas/antiguas. */
+    @Synchronized
+    private fun mergeQuotes(
+        requested: Set<String>,
+        incoming: List<Quote>,
+        now: Long,
+        markMissing: Boolean,
+    ): QuoteRefresh {
+        val old = _quotes.value
+        val report = QuoteQuality.received(requested, old, incoming, now)
+        val merged = QuoteQuality.merge(old, report, markMissing)
+        if (merged != old) {
+            // Guardar antes de publicar el nuevo estado.
+            writeAtomically(quotesFile, Storage.quotesToJson(merged.values))
+            _quotes.value = merged
+        }
+        return report
     }
 
-    /** Guarda una cotización que llegó por otro lado (por ejemplo, al abrir el detalle). */
-    fun putQuote(quote: Quote) {
-        _quotes.update { it + (quote.symbol to quote) }
-        saveQuotes()
+    /** Cotizaciones de listas de movimientos o detalles: no alteran el estado de otros símbolos. */
+    fun putQuotes(fresh: List<Quote>) {
+        if (fresh.isEmpty()) return
+        mergeQuotes(fresh.map { it.symbol }.toSet(), fresh, System.currentTimeMillis(), markMissing = false)
     }
+
+    fun putQuote(quote: Quote) = putQuotes(listOf(quote))
 
     fun createList(name: String, symbols: List<String> = emptyList()): Watchlist {
         val list = Watchlist(UUID.randomUUID().toString().take(8), name.trim().ifEmpty { "Lista" }, symbols.distinct())
@@ -218,9 +228,9 @@ class Repository private constructor(private val context: Context) {
      * las de movimiento quedan marcadas para no volver a sonar hoy.
      */
     @Synchronized
-    fun takeReachedAlerts(today: String = java.time.LocalDate.now().toString()): List<Pair<Alert, Quote>> {
+    fun takeReachedAlerts(refresh: QuoteRefresh, now: Long = System.currentTimeMillis(), today: String = java.time.LocalDate.now().toString()): List<Pair<Alert, Quote>> {
         if (_dataReadError.value != null) return emptyList()
-        val reached = Alerts.reached(_alerts.value, _quotes.value, today)
+        val reached = Alerts.reachedFresh(_alerts.value, refresh, now, today)
         if (reached.isNotEmpty()) {
             val ids = reached.map { it.first.id }.toSet()
             editAlerts { alerts ->
@@ -323,12 +333,12 @@ class Repository private constructor(private val context: Context) {
 
     /** Anota lo que vale hoy la cartera (después de cada actualización). */
     @Synchronized
-    fun recordHistory() {
-        if (_dataReadError.value != null) return
-        val totals = Portfolio.totals(userData.holdings, _quotes.value)
+    fun recordHistory(refresh: QuoteRefresh, now: Long = System.currentTimeMillis()) {
+        if (_dataReadError.value != null || !QuoteQuality.canRecord(userData.holdings, refresh, now)) return
+        val totals = Portfolio.totals(userData.holdings, refresh.received)
         val values = totals.mapNotNull { t -> t.currency?.let { it to t.position.value } }.toMap()
         if (values.isEmpty()) return
-        val updated = PortfolioHistory.record(userData.history, java.time.LocalDate.now().toString(), values)
+        val updated = PortfolioHistory.record(userData.history, java.time.Instant.ofEpochMilli(now).atZone(java.time.ZoneId.systemDefault()).toLocalDate().toString(), values)
         commitUserData(userData.copy(history = updated))
     }
 
@@ -410,9 +420,6 @@ class Repository private constructor(private val context: Context) {
 
     private fun loadQuotes(): Map<String, Quote> =
         runCatching { Storage.quotesFromJson(quotesFile.readText()) }.getOrDefault(emptyList()).associateBy { it.symbol }
-
-    @Synchronized
-    private fun saveQuotes() = writeAtomically(quotesFile, Storage.quotesToJson(_quotes.value.values))
 
     private fun writeAtomically(file: File, text: String) {
         UserDataStore.writeAtomically(file, text)

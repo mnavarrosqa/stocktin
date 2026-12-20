@@ -32,6 +32,19 @@ enum class AlertKind {
 
 object Alerts {
 
+    /** En producción solo se evalúan precios efectivamente recibidos, recientes y posteriores a la alerta. */
+    fun reachedFresh(
+        alerts: List<Alert>,
+        refresh: QuoteRefresh,
+        now: Long,
+        today: String,
+        zone: java.time.ZoneId = java.time.ZoneId.systemDefault(),
+    ): List<Pair<Alert, Quote>> = reached(
+        alerts.filter { alert -> refresh.received[alert.symbol]?.let { QuoteQuality.eligibleForAlert(it, alert, now) } == true },
+        refresh.received, today, zone,
+    )
+
+
     /** Las alertas que se cumplieron con estas cotizaciones ([today] es yyyy-MM-dd). */
     fun reached(
         alerts: List<Alert>,

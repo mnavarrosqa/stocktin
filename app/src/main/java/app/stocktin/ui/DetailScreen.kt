@@ -85,6 +85,8 @@ import app.stocktin.data.LocalListing
 import app.stocktin.data.NewsItem
 import app.stocktin.data.Portfolio
 import app.stocktin.data.Quote
+import app.stocktin.data.QuoteQuality
+import app.stocktin.data.QuoteFreshness
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -101,6 +103,7 @@ fun DetailScreen(viewModel: MainViewModel, symbol: String, inPane: Boolean = fal
     val chartState by viewModel.chart.collectAsState()
     val lists by viewModel.lists.collectAsState()
     val quote = quotes[symbol]
+    val refreshing by viewModel.refreshing.collectAsState()
     val state = chartState?.takeIf { it.symbol == symbol }
     var selected by remember(symbol, state?.range) { mutableStateOf<Int?>(null) }
     var listMenu by remember { mutableStateOf(false) }
@@ -203,7 +206,10 @@ fun DetailScreen(viewModel: MainViewModel, symbol: String, inPane: Boolean = fal
             )
         }
         if (quote == null) {
-            Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+            Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
+                if (refreshing || state?.loading == true) CircularProgressIndicator()
+                else Text("Sin cotización disponible", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             return@Scaffold
         }
         val chart = state?.chart
@@ -349,7 +355,9 @@ private fun Header(
             Spacer(Modifier.width(8.dp))
             Text(
                 selected?.let { timestamps.getOrNull(it) }?.let { pointTime(it, range) }
-                    ?: if (range == ChartRange.DAY) "Hoy" else range.label,
+                    ?: if (range == ChartRange.DAY) {
+                        if (QuoteQuality.freshness(quote) == QuoteFreshness.STALE) "En caché" else "Hoy"
+                    } else range.label,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -543,7 +551,7 @@ private fun Stats(quote: Quote) {
                 }
             }
             Text(
-                "Última cotización: ${Format.time(quote.time * 1000)}. Datos de Yahoo Finance; algunas bolsas tienen demora.",
+                "Última cotización: ${quote.time.takeIf { it > 0 }?.let { Format.time(it * 1000) } ?: "hora desconocida"}. Datos de Yahoo Finance; algunas bolsas tienen demora.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(vertical = 12.dp, horizontal = 4.dp),

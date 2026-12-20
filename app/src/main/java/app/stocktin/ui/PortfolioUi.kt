@@ -79,6 +79,7 @@ import app.stocktin.data.PortfolioLedger
 import app.stocktin.data.PortfolioTotal
 import app.stocktin.data.Position
 import app.stocktin.data.Quote
+import app.stocktin.data.QuoteQuality
 import app.stocktin.data.Trades
 import app.stocktin.data.Trade
 import java.util.Locale
@@ -184,6 +185,7 @@ private fun AllocationBar(allocation: List<Pair<String, Double>>) {
 @Composable
 fun PortfolioCard(holdings: Collection<Holding>, quotes: Map<String, Quote>, onToggleHidden: () -> Unit, onClick: () -> Unit) {
     val totals = Portfolio.totals(holdings, quotes)
+    val coverage = QuoteQuality.coverage(holdings.map { it.symbol }, quotes)
     val background = Brush.linearGradient(
         listOf(MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.85f)),
     )
@@ -202,6 +204,7 @@ fun PortfolioCard(holdings: Collection<Holding>, quotes: Map<String, Quote>, onT
                 HideBalanceButton(onToggleHidden)
                 Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null)
             }
+            coverage.warning?.let { Text("Total estimado · $it", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(bottom = 4.dp)) }
             val main = totals.firstOrNull()
             if (main == null) {
                 Text("Esperando cotizaciones…", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp))
@@ -226,7 +229,7 @@ fun PortfolioCard(holdings: Collection<Holding>, quotes: Map<String, Quote>, onT
                 val ccl = Dollar.rates(quotes).ccl
                 val usd = totals.firstOrNull { it.currency == "USD" }?.position?.value
                 val ars = totals.firstOrNull { it.currency == "ARS" }?.position?.value
-                if (ccl != null && usd != null && ars != null) {
+                if (coverage.warning == null && ccl != null && ccl > 0 && usd != null && ars != null) {
                     Text(
                         "Todo junto ≈ ${shownMoney(usd + ars / ccl, "USD")} (los pesos, al CCL)",
                         style = MaterialTheme.typography.labelLarge.tabular(),
@@ -259,6 +262,7 @@ fun PortfolioSheet(
     history: Map<String, Map<String, Double>> = emptyMap(),
 ) {
     val totals = Portfolio.totals(holdings, quotes)
+    val coverage = QuoteQuality.coverage(holdings.map { it.symbol }, quotes)
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(Modifier.verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 16.dp)) {
             Text(
@@ -267,6 +271,7 @@ fun PortfolioSheet(
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(horizontal = 24.dp),
             )
+            coverage.warning?.let { Text("Total estimado · $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp)) }
             totals.firstOrNull()?.currency?.let { HistoryChart(history, it) }
             totals.forEach { total ->
                 val p = total.position

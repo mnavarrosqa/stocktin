@@ -44,7 +44,7 @@ object Storage {
 
     fun quotesFromJson(json: String): List<Quote> {
         val array = JSONArray(json)
-        return (0 until array.length()).mapNotNull { runCatching { quoteFromJson(array.getJSONObject(it)) }.getOrNull() }
+        return (0 until array.length()).mapNotNull { runCatching { quoteFromJson(array.getJSONObject(it)) }.getOrNull()?.takeIf(QuoteQuality::valid) }
     }
 
     private fun quoteToJson(q: Quote) = JSONObject().apply {
@@ -70,6 +70,8 @@ object Storage {
         putOpt("exchange", q.exchange)
         putOpt("quoteType", q.quoteType)
         put("time", q.time)
+        put("receivedAt", q.receivedAt)
+        put("refreshFailed", q.refreshFailed)
         putOpt("earningsTime", q.earningsTime)
         put("earningsEstimate", q.earningsEstimate)
         putOpt("pe", q.pe)
@@ -104,6 +106,8 @@ object Storage {
             exchange = o.string("exchange"),
             quoteType = o.string("quoteType"),
             time = o.optLong("time"),
+            receivedAt = o.optLong("receivedAt"),
+            refreshFailed = o.optBoolean("refreshFailed"),
             earningsTime = if (o.has("earningsTime")) o.getLong("earningsTime") else null,
             earningsEstimate = o.optBoolean("earningsEstimate"),
             pe = o.double("pe"),

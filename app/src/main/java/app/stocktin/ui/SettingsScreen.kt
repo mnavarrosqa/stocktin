@@ -234,7 +234,7 @@ fun SettingsScreen(viewModel: MainViewModel, onUpdate: () -> Unit, bottomPadding
                     Column(Modifier.weight(1f)) {
                         Text("Cotizaciones", style = MaterialTheme.typography.bodyLarge)
                         Text(
-                            if (lastRefresh == 0L) "Todavía sin datos" else "Actualizadas ${Format.time(lastRefresh)} · Yahoo Finance",
+                            if (lastRefresh == 0L) "Todavía sin datos" else "Última consulta completa: ${Format.time(lastRefresh)} · Yahoo Finance",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

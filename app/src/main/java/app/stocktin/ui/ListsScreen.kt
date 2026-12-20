@@ -7,6 +7,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.ui.draw.clip
 import app.stocktin.data.Quote
+import app.stocktin.data.QuoteQuality
 import app.stocktin.data.STRIP_SYMBOLS
 import app.stocktin.data.SortMode
 import androidx.compose.foundation.Image
@@ -88,8 +89,7 @@ fun ListsScreen(viewModel: MainViewModel, selectedSymbol: String?, bottomPadding
     val currentId by viewModel.currentList.collectAsState()
     val quotes by viewModel.quotes.collectAsState()
     val refreshing by viewModel.refreshing.collectAsState()
-    val lastRefresh by viewModel.lastRefresh.collectAsState()
-    val error by viewModel.lastError.collectAsState()
+    val now by viewModel.now.collectAsState()
     val showValue by viewModel.showValue.collectAsState()
     val sortMode by viewModel.sortMode.collectAsState()
     val holdings by viewModel.holdings.collectAsState()
@@ -229,14 +229,15 @@ fun ListsScreen(viewModel: MainViewModel, selectedSymbol: String?, bottomPadding
                 item(key = "summary") {
                     val listQuotes = list.symbols.mapNotNull { quotes[it] }
                     val market = WatchlistWidget.marketLabel(listQuotes)
+                    val coverage = QuoteQuality.coverage(list.symbols, quotes, now)
                     val status = buildString {
                         market?.let { append(it.first).append(" · ") }
                         append(
                             when {
-                                refreshing && lastRefresh == 0L -> "Actualizando…"
-                                lastRefresh == 0L -> "Deslizá hacia abajo para actualizar"
-                                error != null -> "Sin conexión · ${Format.time(lastRefresh)}"
-                                else -> "Actualizado ${Format.time(lastRefresh)}"
+                                refreshing -> "Actualizando…"
+                                coverage.warning != null -> coverage.warning
+                                coverage.latestReceipt == 0L -> "Deslizá hacia abajo para actualizar"
+                                else -> "Consultado ${Format.time(coverage.latestReceipt)}"
                             },
                         )
                     }

@@ -387,7 +387,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         lastAttempt = System.currentTimeMillis()
         viewModelScope.launch {
             val result = Widgets.refresh(getApplication(), extra = STRIP_SYMBOLS.map { it.first })
-            if (!quiet && result.isFailure) showMessage("No se pudo actualizar. Revisá la conexión.")
+            if (!quiet) {
+                if (result.isFailure) showMessage("No se pudo actualizar. Revisá la conexión.")
+                else result.getOrNull()?.takeIf { !it.complete }?.let {
+                    showMessage("Actualización parcial: ${it.missing.size} símbolos sin cotización nueva")
+                }
+            }
             fixMistypedPesos()
         }
     }

@@ -24,6 +24,7 @@ import app.stocktin.alerts.AlertNotifier
 import app.stocktin.data.Dollar
 import app.stocktin.data.MarketHours
 import app.stocktin.data.Repository
+import app.stocktin.data.QuoteRefresh
 import app.stocktin.data.Settings
 import java.util.concurrent.TimeUnit
 
@@ -52,16 +53,16 @@ object Widgets {
     }
 
     /** Trae cotizaciones nuevas (más [extra], si se pide), avisa las alertas cumplidas y redibuja los widgets. */
-    suspend fun refresh(context: Context, extra: List<String> = emptyList()): Result<Unit> {
+    suspend fun refresh(context: Context, extra: List<String> = emptyList()): Result<QuoteRefresh> {
         val repository = Repository.get(context)
         val result = repository.refresh((symbolsInUse(context) + extra).distinct())
         // Sin permiso de notificaciones las alertas no se consumen: si no, se cumplían y se borraban
         // sin que nadie se enterara.
-        val saved = if (result.isSuccess) runCatching {
-            repository.recordHistory()
-            if (AlertNotifier.canNotify(context)) AlertNotifier.notify(context, repository.takeReachedAlerts())
-            Unit
-        } else result
+        val saved = result.mapCatching { report ->
+            repository.recordHistory(report)
+            if (AlertNotifier.canNotify(context)) AlertNotifier.notify(context, repository.takeReachedAlerts(report))
+            report
+        }
         repository.refreshCalendar()
         AgendaNotifier.notifyToday(context)
         updateAll(context)

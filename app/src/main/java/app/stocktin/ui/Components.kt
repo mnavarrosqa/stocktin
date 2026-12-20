@@ -68,6 +68,8 @@ import androidx.compose.ui.unit.dp
 import app.stocktin.R
 import app.stocktin.data.Format
 import app.stocktin.data.Quote
+import app.stocktin.data.QuoteQuality
+import app.stocktin.data.QuoteFreshness
 
 /** Números con todas las cifras del mismo ancho, para que los precios no "bailen" al cambiar. */
 fun TextStyle.tabular() = copy(fontFeatureSettings = "tnum")
@@ -231,7 +233,7 @@ fun QuoteRow(
                             )
                         }
                         Text(
-                            quote.name,
+                            if (QuoteQuality.freshness(quote) == QuoteFreshness.STALE) "Caché · ${quote.name}" else quote.name,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -253,10 +255,7 @@ fun QuoteRow(
                 return@Row
             }
             if (quote == null) {
-                // Mientras llega la primera cotización: la forma de la fila, sin números.
-                Placeholder(Modifier.width(60.dp).height(26.dp))
-                Spacer(Modifier.width(12.dp))
-                Placeholder(Modifier.width(150.dp).height(30.dp))
+                Text("Sin cotización", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 return@Row
             }
             if (!compact) {

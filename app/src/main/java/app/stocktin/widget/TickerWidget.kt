@@ -34,6 +34,8 @@ import androidx.glance.text.TextAlign
 import androidx.glance.text.TextStyle
 import app.stocktin.data.Format
 import app.stocktin.data.Quote
+import app.stocktin.data.QuoteQuality
+import app.stocktin.data.QuoteFreshness
 import app.stocktin.data.Repository
 
 /**
@@ -78,6 +80,11 @@ class TickerWidget : GlanceAppWidget() {
                 quote == null -> {
                     Text(symbol, maxLines = 1, style = TextStyle(color = p.text, fontSize = 15.sp, fontWeight = FontWeight.Bold))
                     Text("Sin datos todavía", style = TextStyle(color = p.secondary, fontSize = 12.sp))
+                }
+                QuoteQuality.freshness(quote) == QuoteFreshness.STALE -> {
+                    Text(symbol, maxLines = 1, style = TextStyle(color = p.text, fontSize = 13.sp, fontWeight = FontWeight.Bold))
+                    Text(Format.price(quote.price), maxLines = 1, style = TextStyle(color = p.text, fontSize = 14.sp))
+                    Text("En caché", maxLines = 1, style = TextStyle(color = p.secondary, fontSize = 11.sp))
                 }
                 size.width < 120.dp || size.height < 80.dp -> Tiny(symbol, quote, p, showValue)
                 size.height < 130.dp && size.width >= 200.dp -> WideRow(symbol, quote, p, pill, showValue)

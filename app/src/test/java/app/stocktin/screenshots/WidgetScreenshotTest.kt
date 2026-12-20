@@ -45,7 +45,7 @@ class WidgetScreenshotTest {
         val s = URLEncoder.encode(symbol, "UTF-8")
         val q = YahooParser.parseQuotes(FakeYahoo.respond("https://q/v7/finance/quote?symbols=$s&formatted=false")).first()
         val chart = YahooParser.parseChart(FakeYahoo.respond("https://q/v8/finance/chart/$s?range=1d&interval=5m"))
-        return q.copy(spark = YahooParser.regularSession(chart))
+        return q.copy(spark = YahooParser.regularSession(chart), receivedAt = System.currentTimeMillis())
     }
 
     private val rows by lazy { symbols.map { it to quote(it) } }

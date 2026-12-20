@@ -58,6 +58,8 @@ import androidx.glance.unit.ColorProvider
 import app.stocktin.R
 import app.stocktin.data.Format
 import app.stocktin.data.Quote
+import app.stocktin.data.QuoteQuality
+import app.stocktin.data.QuoteFreshness
 import app.stocktin.data.Repository
 import app.stocktin.ui.MainActivity
 import kotlin.math.abs
@@ -98,8 +100,6 @@ class WatchlistWidget(
         val lists by repository.lists.collectAsState()
         val quotes by repository.quotes.collectAsState()
         val refreshing by repository.refreshing.collectAsState()
-        val lastRefresh by repository.lastRefresh.collectAsState()
-        val error by repository.lastError.collectAsState()
         val list = lists.firstOrNull { it.id == prefs[WidgetKeys.LIST_ID] } ?: lists.firstOrNull()
         val options = RowOptions(
             palette = WidgetPalette.of(WidgetTheme.from(prefs[WidgetKeys.THEME])),
@@ -110,11 +110,12 @@ class WatchlistWidget(
             showValue = prefs[WidgetKeys.SHOW_VALUE] ?: false,
         )
         val rows = list?.symbols.orEmpty().map { symbol -> symbol to quotes[symbol] }
+        val coverage = QuoteQuality.coverage(rows.map { it.first }, quotes)
         val status = when {
             refreshing -> "Actualizando…"
-            lastRefresh == 0L -> "Tocá ↻ para actualizar"
-            error != null -> "Sin conexión · ${Format.time(lastRefresh)}"
-            else -> Format.time(lastRefresh)
+            coverage.warning != null -> coverage.warning
+            coverage.latestReceipt == 0L -> "Tocá ↻ para actualizar"
+            else -> Format.time(coverage.latestReceipt)
         }
         Content(
             title = list?.name ?: "Stocktin",
@@ -351,11 +352,12 @@ class WatchlistWidget(
     ) {
         val p = options.palette
         val open = openSymbol(symbol)
+        val label = if (QuoteQuality.freshness(quote) == QuoteFreshness.STALE) "$symbol · caché" else symbol
         if (density == RowDensity.TINY) {
             Column(modifier = GlanceModifier.fillMaxWidth().padding(vertical = 5.dp).clickable(open)) {
                 Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        symbol,
+                        label,
                         maxLines = 1,
                         style = TextStyle(color = p.text, fontSize = 13.sp, fontWeight = FontWeight.Bold),
                         modifier = GlanceModifier.defaultWeight(),
@@ -381,7 +383,7 @@ class WatchlistWidget(
         ) {
             Column(modifier = GlanceModifier.defaultWeight()) {
                 Text(
-                    symbol,
+                    label,
                     maxLines = 1,
                     style = TextStyle(color = p.text, fontSize = if (big) 16.sp else 14.sp, fontWeight = FontWeight.Bold),
                 )
