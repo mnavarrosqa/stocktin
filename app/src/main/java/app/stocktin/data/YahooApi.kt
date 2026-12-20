@@ -1,5 +1,6 @@
 package app.stocktin.data
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -32,9 +33,18 @@ object YahooApi {
     @Volatile
     private var crumb: String? = null
 
+    private val sparkCache = SparkCache()
+    private val chartGate = Semaphore(6)
+    private val backoff = YahooBackoff()
+
     /** Solo para las capturas de pantalla: respuestas armadas en vez de ir a Yahoo. */
     @Volatile
     var fakeResponses: ((url: String) -> String)? = null
+        set(value) {
+            field = value
+            sparkCache.clear()
+            crumb = null
+        }
 
     init {
         CookieHandler.setDefault(cookies)
@@ -43,23 +53,29 @@ object YahooApi {
     /** Cotizaciones con minigráfico del día, en el mismo orden que [symbols]. */
     suspend fun quotes(symbols: List<String>): List<Quote> = withContext(Dispatchers.IO) {
         if (symbols.isEmpty()) return@withContext emptyList()
+        val unique = symbols.distinct()
         coroutineScope {
-            val full = async { runCatching { fullQuotes(symbols) }.getOrDefault(emptyMap()) }
-            val gate = Semaphore(6)
-            val charts = symbols.map { symbol ->
-                async { gate.withPermit { runCatching { chart(symbol, "1d", "5m", prePost = true) }.getOrNull() } }
-            }.awaitAll()
-            val bySymbol = full.await()
-            currentCoroutineContext().ensureActive()
-            symbols.mapIndexedNotNull { i, symbol ->
-                val chart = charts[i]
-                val quote = bySymbol[symbol]
-                when {
-                    quote != null -> quote.copy(spark = chart?.let(YahooParser::regularSession).orEmpty())
-                    chart != null && chart.symbol == symbol -> YahooParser.quoteFromChart(chart)
-                    else -> null
+            var fullError: Exception? = null
+            val bySymbol = try { fullQuotes(unique).filterValues(QuoteQuality::valid) }
+                catch (e: CancellationException) { throw e }
+                catch (e: Exception) { fullError = e; emptyMap() }
+            unique.map { symbol ->
+                async {
+                    val quote = bySymbol[symbol]
+                    val cached = if (quote != null) sparkCache.get(symbol) else null
+                    if (cached != null && quote != null) return@async quote.copy(spark = cached)
+                    val chart = try {
+                        chartGate.withPermit { chart(symbol, "1d", "5m", prePost = true) }.takeIf { it.symbol == symbol }
+                    } catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { null }
+                    val spark = chart?.let(YahooParser::regularSession).orEmpty().filter(QuoteQuality::validPrice)
+                    sparkCache.put(symbol, spark)
+                    quote?.copy(spark = spark) ?: chart?.let(YahooParser::quoteFromChart)
                 }
-            }.filter(QuoteQuality::valid).also { if (it.isEmpty()) throw IOException("No se recibieron cotizaciones válidas de Yahoo Finance") }
+            }.awaitAll().filterNotNull().filter(QuoteQuality::valid).also {
+                currentCoroutineContext().ensureActive()
+                if (it.isEmpty()) throw fullError ?: IOException("No se recibieron cotizaciones válidas de Yahoo Finance")
+            }
         }
     }
 
@@ -111,7 +127,8 @@ object YahooApi {
         val body = try {
             get(url)
         } catch (e: HttpException) {
-            // Algunas veces pide el crumb, como la cotización completa.
+            // Solo reintentar autenticación, no límites de solicitudes ni caídas.
+            if (e.code != 401 && e.code != 403) throw e
             get(url + "&crumb=" + URLEncoder.encode(crumb(), "UTF-8"))
         }
         YahooParser.parseScreener(body)
@@ -143,6 +160,7 @@ object YahooApi {
         return YahooParser.parseQuotes(body).associateBy { it.symbol }
     }
 
+    @Synchronized
     private fun crumb(): String {
         crumb?.let { return it }
         // fc.yahoo.com responde 404 pero deja la cookie que pide el crumb.
@@ -172,7 +190,13 @@ object YahooApi {
 
     private fun get(url: String, userAgent: String = USER_AGENT): String {
         fakeResponses?.let { return it(url) }
-        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
+        val target = URL(url)
+        val yahoo = target.host == "yahoo.com" || target.host.endsWith(".yahoo.com")
+        if (yahoo) {
+            val remaining = backoff.remainingMs()
+            if (remaining > 0) throw IOException("Yahoo temporalmente no disponible; reintentá en " + ((remaining + 999) / 1000) + " s")
+        }
+        val connection = (target.openConnection() as HttpURLConnection).apply {
             connectTimeout = 10_000
             readTimeout = 15_000
             setRequestProperty("User-Agent", userAgent)
@@ -180,8 +204,11 @@ object YahooApi {
         }
         try {
             val code = connection.responseCode
-            if (code !in 200..299) throw HttpException(code)
-            return connection.inputStream.bufferedReader().use { it.readText() }
+            if (code !in 200..299) {
+                if (yahoo) backoff.recordFailure(code, connection.getHeaderField("Retry-After"))
+                throw HttpException(code)
+            }
+            return connection.inputStream.bufferedReader().use { it.readText() }.also { if (yahoo) backoff.recordSuccess() }
         } finally {
             connection.disconnect()
         }

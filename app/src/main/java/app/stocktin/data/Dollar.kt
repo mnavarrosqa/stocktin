@@ -1,5 +1,8 @@
 package app.stocktin.data
 
+import java.time.Instant
+import java.time.ZoneId
+
 /** El dólar en Argentina: el oficial y el contado con liqui (CCL) implícito en las acciones. */
 data class DollarRates(
     /** Dólar oficial (mayorista, el que informa Yahoo como ARS=X). */
@@ -8,9 +11,13 @@ data class DollarRates(
     val ccl: Double?,
     /** Cambio del CCL hoy, en %, si se puede calcular. */
     val cclChangePercent: Double?,
+    val cclPairCount: Int = 0,
+    val cclAsOf: Long? = null,
+    val officialStale: Boolean = false,
+    val comparableOfficial: Boolean = false,
 ) {
     /** Cuánto más caro está el CCL que el oficial, en %. */
-    val gap: Double? get() = if (official != null && ccl != null && official > 0) (ccl / official - 1) * 100 else null
+    val gap: Double? get() = if (comparableOfficial && official != null && ccl != null && official > 0) (ccl / official - 1) * 100 else null
 }
 
 object Dollar {
@@ -32,27 +39,51 @@ object Dollar {
         if (values.isEmpty()) return null
         val sorted = values.sorted()
         val mid = sorted.size / 2
-        return if (sorted.size % 2 == 1) sorted[mid] else (sorted[mid - 1] + sorted[mid]) / 2
+        return if (sorted.size % 2 == 1) sorted[mid] else sorted[mid - 1] / 2 + sorted[mid] / 2
     }
 
-    /**
-     * El CCL es la mediana de lo que da cada par (así una cotización rara no lo mueve); el de ayer
-     * se calcula igual con los cierres anteriores, para saber cuánto cambió hoy.
-     */
-    fun rates(quotes: Map<String, Quote>): DollarRates {
-        fun implied(price: (Quote) -> Double?) = median(
-            PAIRS.mapNotNull { (local, adr, ratio) ->
-                val l = quotes[local]?.let(price) ?: return@mapNotNull null
-                val a = quotes[adr]?.let(price)?.takeIf { it > 0 } ?: return@mapNotNull null
-                l * ratio / a
-            },
-        )
-        val now = implied { it.price }
-        val before = implied { it.previousClose }
+    private val ba = ZoneId.of("America/Argentina/Buenos_Aires")
+    private const val MAX_SKEW_SECONDS = 30 * 60L
+    private fun day(time: Long) = Instant.ofEpochSecond(time).atZone(ba).toLocalDate()
+
+    private data class Sample(val value: Double, val previous: Double?, val first: Long, val last: Long)
+
+    /** Usa al menos dos pares ARS/USD de una misma fecha y ventana temporal. */
+    fun rates(quotes: Map<String, Quote>, now: Long = System.currentTimeMillis()): DollarRates {
+        fun usable(q: Quote?): Boolean =
+            QuoteQuality.freshness(q, now) in setOf(QuoteFreshness.FRESH, QuoteFreshness.CLOSED)
+        val candidates = PAIRS.mapNotNull { (local, adr, ratio) ->
+            val l = quotes[local] ?: return@mapNotNull null
+            val a = quotes[adr] ?: return@mapNotNull null
+            if (!usable(l) || !usable(a) || l.currency != "ARS" || a.currency != "USD") return@mapNotNull null
+            val first = minOf(l.time, a.time)
+            val last = maxOf(l.time, a.time)
+            if (last - first > MAX_SKEW_SECONDS || day(first) != day(last)) return@mapNotNull null
+            val value = (l.price * ratio / a.price).takeIf(QuoteQuality::validPrice) ?: return@mapNotNull null
+            val previous = l.previousClose?.takeIf(QuoteQuality::validPrice)?.let { lp ->
+                a.previousClose?.takeIf(QuoteQuality::validPrice)?.let { ap -> (lp * ratio / ap).takeIf(QuoteQuality::validPrice) }
+            }
+            Sample(value, previous, first, last)
+        }
+        val latest = candidates.maxOfOrNull { it.last }
+        val selected = if (latest == null) emptyList() else candidates.filter {
+            latest - it.first <= MAX_SKEW_SECONDS && day(latest) == day(it.first)
+        }
+        val comparable = selected.takeIf { it.size >= 2 }.orEmpty()
+        val ccl = median(comparable.map { it.value })
+        val asOf = comparable.minOfOrNull { it.first }
+        val before = if (comparable.all { it.previous != null }) median(comparable.mapNotNull { it.previous }) else null
+        val official = quotes[OFFICIAL]?.takeIf { QuoteQuality.valid(it) && it.currency == "ARS" }
+        val officialComparable = official != null && usable(official) && asOf != null && latest != null &&
+            day(official.time) == day(asOf) && maxOf(latest, official.time) - minOf(asOf, official.time) <= MAX_SKEW_SECONDS
         return DollarRates(
-            official = quotes[OFFICIAL]?.price,
-            ccl = now,
-            cclChangePercent = if (now != null && before != null && before > 0) (now / before - 1) * 100 else null,
+            official = official?.price,
+            ccl = ccl,
+            cclChangePercent = if (ccl != null && before != null) (ccl / before - 1).times(100).takeIf { it.isFinite() } else null,
+            cclPairCount = comparable.size,
+            cclAsOf = asOf,
+            officialStale = official != null && !usable(official),
+            comparableOfficial = officialComparable,
         )
     }
 }

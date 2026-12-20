@@ -138,7 +138,7 @@ fun MarketsScreen(viewModel: MainViewModel, selectedSymbol: String?, bottomPaddi
                         MarketStatus(now, quotes["^GSPC"], quotes["^MERV"])
                     }
                     item(key = "dollar", span = { GridItemSpan(maxLineSpan) }) {
-                        DollarCard(Dollar.rates(quotes)) { viewModel.open(Screen.Detail(Dollar.OFFICIAL)) }
+                        DollarCard(Dollar.rates(quotes, now)) { viewModel.open(Screen.Detail(Dollar.OFFICIAL)) }
                     }
                     item(key = "agenda", span = { GridItemSpan(maxLineSpan) }) {
                         // Lo más cercano; el resto del mes, en "Ver todo".
@@ -223,9 +223,10 @@ private fun DollarCard(rates: DollarRates, onOpenOfficial: () -> Unit) {
                 Column(Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).clickable(onClick = onOpenOfficial)) {
                     Text("Oficial", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(rates.official?.let { "$ " + Format.pesos(it) } ?: "—", style = MaterialTheme.typography.titleLarge.tabular(), fontWeight = FontWeight.Bold)
+                    if (rates.officialStale) Text("En caché", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Column(Modifier.weight(1f)) {
-                    Text("CCL", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("CCL est.", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(rates.ccl?.let { "$ " + Format.pesos(it) } ?: "—", style = MaterialTheme.typography.titleLarge.tabular(), fontWeight = FontWeight.Bold)
                     rates.cclChangePercent?.let {
                         Text(Format.percent(it) + " hoy", style = MaterialTheme.typography.labelMedium.tabular(), color = changeColor(it))
@@ -237,7 +238,8 @@ private fun DollarCard(rates: DollarRates, onOpenOfficial: () -> Unit) {
                 }
             }
             Text(
-                "El CCL sale de comparar acciones que cotizan acá en pesos y en Nueva York en dólares (Galicia, YPF, Pampa y Macro).",
+                rates.cclAsOf?.let { "Estimación con " + rates.cclPairCount + " pares ARS/USD · " + Format.time(it * 1000) }
+                    ?: "CCL no disponible: faltan pares con precios sincronizados.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

@@ -10,6 +10,7 @@ import androidx.glance.appwidget.action.ActionCallback
 import androidx.glance.appwidget.state.getAppWidgetState
 import androidx.glance.appwidget.updateAll
 import androidx.glance.state.PreferencesGlanceStateDefinition
+import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -22,7 +23,7 @@ import androidx.work.WorkerParameters
 import app.stocktin.alerts.AgendaNotifier
 import app.stocktin.alerts.AlertNotifier
 import app.stocktin.data.Dollar
-import app.stocktin.data.MarketHours
+import app.stocktin.data.MarketRefreshPolicy
 import app.stocktin.data.Repository
 import app.stocktin.data.QuoteRefresh
 import app.stocktin.data.Settings
@@ -82,15 +83,15 @@ class RefreshWorker(context: Context, params: WorkerParameters) : CoroutineWorke
     override suspend fun doWork(): Result {
         val settings = Settings(applicationContext)
         val repository = Repository.get(applicationContext)
-        // Con la bolsa cerrada (y sin cripto, que opera siempre) alcanza con una vez por hora.
-        val hasCrypto = repository.quotes.value.values.any { it.quoteType == "CRYPTOCURRENCY" }
-        val recent = System.currentTimeMillis() - settings.lastRefresh < TimeUnit.MINUTES.toMillis(55)
+        val recent = System.currentTimeMillis() - settings.lastRefresh in 0L until TimeUnit.MINUTES.toMillis(55)
         val periodic = tags.contains(RefreshScheduler.PERIODIC)
-        if (periodic && settings.saveBatteryWhenClosed && !hasCrypto && !MarketHours.isUsActive() && recent) {
+        if (periodic && settings.saveBatteryWhenClosed && recent &&
+            MarketRefreshPolicy.allClosed(Widgets.symbolsInUse(applicationContext), repository.quotes.value, java.time.ZonedDateTime.now())) {
             return Result.success()
         }
-        Widgets.refresh(applicationContext)
-        return Result.success()
+        val result = Widgets.refresh(applicationContext)
+        // No reintentar una respuesta parcial; dos reintentos como máximo si falló todo.
+        return if (result.isSuccess) Result.success() else if (runAttemptCount < 2) Result.retry() else Result.failure()
     }
 }
 
@@ -109,6 +110,7 @@ object RefreshScheduler {
         }
         val request = PeriodicWorkRequestBuilder<RefreshWorker>(minutes.toLong().coerceAtLeast(15), TimeUnit.MINUTES)
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 1, TimeUnit.MINUTES)
             .addTag(PERIODIC)
             .build()
         work.enqueueUniquePeriodicWork(PERIODIC, ExistingPeriodicWorkPolicy.UPDATE, request)
@@ -118,6 +120,7 @@ object RefreshScheduler {
     fun refreshNow(context: Context) {
         val request = OneTimeWorkRequestBuilder<RefreshWorker>()
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 1, TimeUnit.MINUTES)
             .build()
         WorkManager.getInstance(context).enqueueUniqueWork(NOW, ExistingWorkPolicy.REPLACE, request)
     }

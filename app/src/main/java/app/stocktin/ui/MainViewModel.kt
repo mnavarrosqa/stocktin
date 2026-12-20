@@ -352,7 +352,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (visible && state is UpdateState.Installing) _update.value = UpdateState.Available(state.release)
         if (visible && System.currentTimeMillis() - lastAttempt > LIVE_REFRESH_MS) {
             refresh(quiet = true)
-            if (_tab.value == Tab.MARKETS) refreshMarkets()
         }
     }
 
@@ -375,7 +374,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             while (isActive) {
                 if (foreground && System.currentTimeMillis() - lastAttempt > LIVE_REFRESH_MS) {
                     refresh(quiet = true)
-                    if (_tab.value == Tab.MARKETS) refreshMarkets()
                 }
                 _now.value = System.currentTimeMillis()
                 delay(5_000)
@@ -385,8 +383,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun refresh(quiet: Boolean = false) {
         lastAttempt = System.currentTimeMillis()
+        if (quiet && refreshing.value) return
+        val markets = _tab.value == Tab.MARKETS
+        val extra = STRIP_SYMBOLS.map { it.first } + if (markets) MARKET_SYMBOLS + Dollar.SYMBOLS else emptyList()
+        if (markets) loadMovers(_moversKind.value)
         viewModelScope.launch {
-            val result = Widgets.refresh(getApplication(), extra = STRIP_SYMBOLS.map { it.first })
+            val result = Widgets.refresh(getApplication(), extra = extra)
             if (!quiet) {
                 if (result.isFailure) showMessage("No se pudo actualizar. Revisá la conexión.")
                 else result.getOrNull()?.takeIf { !it.complete }?.let {
@@ -407,12 +409,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (_movers.value[kind] == null) loadMovers(kind)
     }
 
+    private val moversAttempts = mutableMapOf<Movers, Long>()
+    private val moversLoading = mutableSetOf<Movers>()
+
     private fun loadMovers(kind: Movers) {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (kind in moversLoading || moversAttempts[kind]?.let { now - it < 120_000 } == true) return
+        moversAttempts[kind] = now
+        moversLoading.add(kind)
         viewModelScope.launch {
-            runCatching { YahooApi.movers(kind) }.onSuccess { list ->
+            try {
+                val list = YahooApi.movers(kind)
                 _movers.update { it + (kind to list) }
                 repository.putQuotes(list)
-            }
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { /* conservar los últimos movimientos */ }
+            finally { moversLoading.remove(kind) }
         }
     }
 

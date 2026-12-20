@@ -2,6 +2,9 @@ package app.stocktin.data
 
 import android.content.Context
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -27,7 +30,7 @@ class Repository private constructor(private val context: Context) {
     private val historyFile = File(context.filesDir, "history.json")
     private val tradesFile = File(context.filesDir, "trades.json")
     private val settings = Settings(context)
-    private val refreshLock = Mutex()
+    private val refreshCoordinator = QuoteRefreshCoordinator(CoroutineScope(SupervisorJob() + Dispatchers.IO))
 
     private val userStore = UserDataStore(context.filesDir)
     private val loaded = runCatching { userStore.load() ?: userStore.loadLegacy() }
@@ -95,33 +98,33 @@ class Repository private constructor(private val context: Context) {
 
     /** Trae las cotizaciones de [symbols] y distingue una respuesta parcial de una completa. */
     suspend fun refresh(symbols: List<String> = allSymbols()): Result<QuoteRefresh> {
-        val requested = symbols.toSet()
-        if (requested.isEmpty()) return Result.success(QuoteRefresh(emptySet(), emptyMap()))
-        return refreshLock.withLock {
-            _refreshing.value = true
-            try {
-                val incoming = YahooApi.quotes(requested.toList())
-                val now = System.currentTimeMillis()
-                val report = mergeQuotes(requested, incoming, now, markMissing = true)
-                val active = (allSymbols() + _holdings.value.keys + _alerts.value.map { it.symbol }).toSet()
-                if (report.complete && report.received.keys.containsAll(active)) {
-                    settings.lastRefresh = now
-                    _lastRefresh.value = now
-                }
-                _lastError.value = if (report.complete) null
-                    else "Actualización parcial: ${report.missing.size} sin respuesta"
-                if (report.received.isEmpty()) Result.failure(java.io.IOException("No se recibieron cotizaciones válidas"))
-                else Result.success(report)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                // Una caída total conserva los últimos valores pero los marca como caché.
-                runCatching { mergeQuotes(requested, emptyList(), System.currentTimeMillis(), markMissing = true) }
-                _lastError.value = e.message ?: "Sin conexión"
-                Result.failure(e)
-            } finally {
-                _refreshing.value = false
+        return refreshCoordinator.request(symbols.toSet(), ::refreshBatch)
+    }
+
+    private suspend fun refreshBatch(requested: Set<String>): Result<QuoteRefresh> {
+        _refreshing.value = true
+        return try {
+            val incoming = YahooApi.quotes(requested.toList())
+            val now = System.currentTimeMillis()
+            val report = mergeQuotes(requested, incoming, now, markMissing = true)
+            val active = (allSymbols() + _holdings.value.keys + _alerts.value.map { it.symbol }).toSet()
+            if (report.complete && report.received.keys.containsAll(active)) {
+                settings.lastRefresh = now
+                _lastRefresh.value = now
             }
+            _lastError.value = if (report.complete) null
+                else "Actualización parcial: ${report.missing.size} sin respuesta"
+            if (report.received.isEmpty()) Result.failure(java.io.IOException("No se recibieron cotizaciones válidas"))
+            else Result.success(report)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Una caída total conserva los últimos valores pero los marca como caché.
+            runCatching { mergeQuotes(requested, emptyList(), System.currentTimeMillis(), markMissing = true) }
+            _lastError.value = e.message ?: "Sin conexión"
+            Result.failure(e)
+        } finally {
+            _refreshing.value = false
         }
     }
 
@@ -339,7 +342,7 @@ class Repository private constructor(private val context: Context) {
         val values = totals.mapNotNull { t -> t.currency?.let { it to t.position.value } }.toMap()
         if (values.isEmpty()) return
         val updated = PortfolioHistory.record(userData.history, java.time.Instant.ofEpochMilli(now).atZone(java.time.ZoneId.systemDefault()).toLocalDate().toString(), values)
-        commitUserData(userData.copy(history = updated))
+        if (updated != userData.history) commitUserData(userData.copy(history = updated))
     }
 
     @Synchronized
