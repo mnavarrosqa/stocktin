@@ -177,6 +177,12 @@ class WidgetScreenshotTest {
         TickerWidget().Content("AAPL", quote("AAPL").copy(refreshFailed = true), WidgetPalette.of(WidgetTheme.LIGHT), pill = true, showValue = false)
     }
 
+    @Test fun breadthExcludesCache() {
+        val current = quote("AAPL").copy(change = -1.0, changePercent = -1.0)
+        val cached = quote("NVDA").copy(change = 2.0, changePercent = 2.0, refreshFailed = true)
+        org.junit.Assert.assertEquals(0 to 1, WatchlistWidget.breadth(listOf(current, cached)))
+    }
+
     @Test fun mosaicQuoteQuality() = render("20_mosaico_estado", 340.dp, 290.dp) {
         WatchlistWidget(scrollable = false).Content(
             title = "Mi lista",

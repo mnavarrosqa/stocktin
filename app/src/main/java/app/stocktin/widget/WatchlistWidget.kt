@@ -148,8 +148,7 @@ class WatchlistWidget(
                 .background(p.background)
                 .padding(start = horizontalPadding, end = horizontalPadding, top = 10.dp, bottom = 4.dp),
         ) {
-            val quotes = rows.mapNotNull { it.second }
-            val breadth = quotes.count { it.change > 0 } to quotes.count { it.change < 0 }
+            val breadth = breadth(rows.mapNotNull { it.second })
             Header(title, status, market, breadth, compact = size.height < 150.dp || size.width < 200.dp, p)
             Spacer(GlanceModifier.height(4.dp))
             when {
@@ -483,6 +482,8 @@ class WatchlistWidget(
                 if (height >= 64.dp) {
                     Text(Format.price(quote.price, quote.currency), maxLines = 1, style = TextStyle(color = faded, fontSize = 11.sp))
                 }
+            } else {
+                Text("—", style = TextStyle(color = faded, fontSize = 14.sp))
             }
         }
     }
@@ -497,9 +498,17 @@ class WatchlistWidget(
     )
 
     companion object {
+        private fun isRecent(quote: Quote) = QuoteQuality.freshness(quote) in setOf(QuoteFreshness.FRESH, QuoteFreshness.CLOSED)
+
+        /** Excluye precios ausentes o desactualizados del indicador de amplitud. */
+        fun breadth(quotes: List<Quote>): Pair<Int, Int> {
+            val recent = quotes.filter(::isRecent)
+            return recent.count { it.change > 0 } to recent.count { it.change < 0 }
+        }
+
         /** Estado del mercado de la lista (el del primer símbolo que no sea cripto). */
         fun marketLabel(quotes: List<Quote>): Pair<String, Boolean>? {
-            val quote = quotes.firstOrNull { it.quoteType != "CRYPTOCURRENCY" && it.marketState != null } ?: return null
+            val quote = quotes.firstOrNull { it.quoteType != "CRYPTOCURRENCY" && it.marketState != null && isRecent(it) } ?: return null
             // BYMA opera hasta las 18 aunque Yahoo lo dé por cerrado a las 17.
             if (app.stocktin.data.BymaHours.label(quote) != null) return "Abierto" to true
             val label = Format.marketState(quote.marketState).takeIf { it.isNotEmpty() } ?: return null
