@@ -1,5 +1,10 @@
 package app.stocktin.ui
 
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.foundation.BorderStroke
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -26,7 +31,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.LargeTopAppBar
+import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
@@ -65,6 +70,8 @@ import app.stocktin.data.MarketHours
 import app.stocktin.data.MarketSection
 import app.stocktin.data.Movers
 import app.stocktin.data.Quote
+import app.stocktin.data.QuoteQuality
+import app.stocktin.data.QuoteFreshness
 import app.stocktin.data.SectionStyle
 import app.stocktin.widget.WatchlistWidget
 import kotlinx.coroutines.launch
@@ -104,7 +111,7 @@ fun MarketsScreen(viewModel: MainViewModel, selectedSymbol: String?, bottomPaddi
             viewModel.openEvent(event)
         }
     }
-    val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    val scroll = TopAppBarDefaults.pinnedScrollBehavior()
     val grid = rememberLazyGridState()
     val scope = rememberCoroutineScope()
 
@@ -121,7 +128,20 @@ fun MarketsScreen(viewModel: MainViewModel, selectedSymbol: String?, bottomPaddi
     CompositionLocalProvider(LocalEcon provides econ, LocalEconStatus provides EconStatus(econLoading, viewModel::retryEcon)) {
         Scaffold(
             modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
-            topBar = { LargeTopAppBar(title = { Text("Mercados", fontWeight = FontWeight.Bold) }, scrollBehavior = scroll) },
+            topBar = {
+                TopAppBar(
+                    title = { Text("Mercados", fontWeight = FontWeight.Bold) },
+                    scrollBehavior = scroll,
+                    actions = {
+                        androidx.compose.material3.IconButton(onClick = { viewModel.refreshMarkets() }, enabled = !refreshing) {
+                            androidx.compose.material3.Icon(Icons.Filled.Refresh, "Actualizar mercados")
+                        }
+                        androidx.compose.material3.IconButton(onClick = { viewModel.open(Screen.Search) }) {
+                            androidx.compose.material3.Icon(Icons.Filled.Search, "Buscar")
+                        }
+                    },
+                )
+            },
         ) { padding ->
             PullToRefreshBox(
                 isRefreshing = refreshing,
@@ -130,7 +150,7 @@ fun MarketsScreen(viewModel: MainViewModel, selectedSymbol: String?, bottomPaddi
             ) {
                 LazyVerticalGrid(
                     state = grid,
-                    columns = GridCells.Adaptive(minSize = 160.dp),
+                    columns = GridCells.Adaptive(minSize = 145.dp),
                     contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = bottomPadding + 16.dp),
                     modifier = Modifier.fillMaxSize(),
                 ) {
@@ -138,7 +158,7 @@ fun MarketsScreen(viewModel: MainViewModel, selectedSymbol: String?, bottomPaddi
                         MarketStatus(now, quotes["^GSPC"], quotes["^MERV"])
                     }
                     item(key = "dollar", span = { GridItemSpan(maxLineSpan) }) {
-                        DollarCard(Dollar.rates(quotes)) { viewModel.open(Screen.Detail(Dollar.OFFICIAL)) }
+                        DollarCard(Dollar.rates(quotes, now)) { viewModel.open(Screen.Detail(Dollar.OFFICIAL)) }
                     }
                     item(key = "agenda", span = { GridItemSpan(maxLineSpan) }) {
                         // Lo más cercano; el resto del mes, en "Ver todo".
@@ -161,7 +181,8 @@ fun MarketsScreen(viewModel: MainViewModel, selectedSymbol: String?, bottomPaddi
                     item(key = "movers", span = { GridItemSpan(maxLineSpan) }) {
                         MoversCard(
                             kind = moversKind,
-                            quotes = movers[moversKind],
+                            quotes = movers[moversKind]?.map { quotes[it.symbol] ?: it },
+                            now = now,
                             selectedSymbol = selectedSymbol,
                             onKind = viewModel::setMoversKind,
                             onOpen = { viewModel.open(Screen.Detail(it)) },
@@ -169,11 +190,11 @@ fun MarketsScreen(viewModel: MainViewModel, selectedSymbol: String?, bottomPaddi
                     }
                     MARKET_SECTIONS.forEach { section ->
                         item(key = "title-${section.title}", span = { GridItemSpan(maxLineSpan) }) {
-                            SectionTitle(section, quotes)
+                            SectionTitle(section, quotes, now)
                         }
                         if (section.style == SectionStyle.HEATMAP) {
                             item(key = "heat-${section.title}", span = { GridItemSpan(maxLineSpan) }) {
-                                Heatmap(section, quotes, selectedSymbol) { viewModel.open(Screen.Detail(it)) }
+                                Heatmap(section, quotes, selectedSymbol, now) { viewModel.open(Screen.Detail(it)) }
                             }
                         } else {
                             items(section.symbols, key = { "${section.title}-${it.first}" }) { (symbol, name) ->
@@ -181,6 +202,7 @@ fun MarketsScreen(viewModel: MainViewModel, selectedSymbol: String?, bottomPaddi
                                     name = name,
                                     symbol = symbol,
                                     quote = quotes[symbol],
+                                    now = now,
                                     selected = symbol == selectedSymbol,
                                     onClick = { viewModel.open(Screen.Detail(symbol)) },
                                 )
@@ -215,29 +237,33 @@ private fun DollarCard(rates: DollarRates, onOpenOfficial: () -> Unit) {
     Surface(
         shape = RoundedCornerShape(24.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier.fillMaxWidth().padding(4.dp),
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("Dólar", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            Row {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Column(Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).clickable(onClick = onOpenOfficial)) {
-                    Text("Oficial", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(rates.official?.let { "$ " + Format.pesos(it) } ?: "—", style = MaterialTheme.typography.titleLarge.tabular(), fontWeight = FontWeight.Bold)
+                    Text("Oficial · ARS", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(rates.official?.let { Format.pesos(it) } ?: "—", style = MaterialTheme.typography.titleLarge.tabular(), fontWeight = FontWeight.Bold)
+                    if (rates.officialStale) Text("En caché", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Column(Modifier.weight(1f)) {
-                    Text("CCL", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(rates.ccl?.let { "$ " + Format.pesos(it) } ?: "—", style = MaterialTheme.typography.titleLarge.tabular(), fontWeight = FontWeight.Bold)
+                    Text("CCL est. · ARS", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(rates.ccl?.let { Format.pesos(it) } ?: "—", style = MaterialTheme.typography.titleLarge.tabular(), fontWeight = FontWeight.Bold)
                     rates.cclChangePercent?.let {
-                        Text(Format.percent(it) + " hoy", style = MaterialTheme.typography.labelMedium.tabular(), color = changeColor(it))
+                        Text(Format.percent(it) + " hoy", style = MaterialTheme.typography.labelMedium.tabular(), color = marketTone(it))
                     }
                 }
-                Column(Modifier.weight(0.8f)) {
-                    Text("Brecha", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(rates.gap?.let { String.format(java.util.Locale.US, "%.1f%%", it) } ?: "—", style = MaterialTheme.typography.titleLarge.tabular(), fontWeight = FontWeight.Bold)
-                }
+            }
+            androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("Brecha cambiaria", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(rates.gap?.let { String.format(java.util.Locale.US, "%.1f%%", it) } ?: "—", style = MaterialTheme.typography.titleMedium.tabular(), fontWeight = FontWeight.Bold)
             }
             Text(
-                "El CCL sale de comparar acciones que cotizan acá en pesos y en Nueva York en dólares (Galicia, YPF, Pampa y Macro).",
+                rates.cclAsOf?.let { "Estimación con " + rates.cclPairCount + " pares ARS/USD · " + Format.time(it * 1000) }
+                    ?: "CCL no disponible: faltan pares con precios sincronizados.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -259,9 +285,10 @@ private fun MarketStatus(nowMillis: Long, sp500: Quote?, merval: Quote?) {
     val amber = Color(0xFFE0A100)
     val night = Color(0xFF7E57C2)
     val gray = MaterialTheme.colorScheme.onSurfaceVariant
+    val active = marketTone(1.0)
     val (title, color) = when {
         holiday -> "Wall Street cerrado por feriado" to gray
-        status.phase == MarketHours.Phase.OPEN -> "Wall Street abierto" to Up
+        status.phase == MarketHours.Phase.OPEN -> "Wall Street abierto" to active
         status.phase == MarketHours.Phase.PRE -> "Pre-apertura en Wall Street" to amber
         status.phase == MarketHours.Phase.POST -> "Post-cierre en Wall Street" to amber
         status.phase == MarketHours.Phase.OVERNIGHT -> "Sesión nocturna en Wall Street" to night
@@ -301,6 +328,7 @@ private fun MarketStatus(nowMillis: Long, sp500: Quote?, merval: Quote?) {
     Surface(
         shape = RoundedCornerShape(24.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier.fillMaxWidth().padding(4.dp),
     ) {
         Column(Modifier.padding(16.dp)) {
@@ -316,7 +344,7 @@ private fun MarketStatus(nowMillis: Long, sp500: Quote?, merval: Quote?) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     Modifier.padding(horizontal = 2.dp).size(8.dp).clip(CircleShape)
-                        .background(if (bymaOpen && !bymaHoliday) Up else gray.copy(alpha = 0.6f)),
+                        .background(if (bymaOpen && !bymaHoliday) active else gray.copy(alpha = 0.6f)),
                 )
                 Spacer(Modifier.width(14.dp))
                 Text(byma, style = MaterialTheme.typography.bodyMedium, color = gray)
@@ -331,6 +359,7 @@ private fun MarketStatus(nowMillis: Long, sp500: Quote?, merval: Quote?) {
 private fun MoversCard(
     kind: Movers,
     quotes: List<Quote>?,
+    now: Long,
     selectedSymbol: String?,
     onKind: (Movers) -> Unit,
     onOpen: (String) -> Unit,
@@ -338,15 +367,17 @@ private fun MoversCard(
     Surface(
         shape = RoundedCornerShape(24.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier.fillMaxWidth().padding(4.dp),
     ) {
         Column(Modifier.padding(vertical = 14.dp)) {
             Text(
-                "Lo que más se mueve hoy",
+                "Destacados de EE. UU.",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(horizontal = 16.dp),
             )
+            Text("Último ranking recibido", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp))
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
                 Movers.entries.forEachIndexed { i, k ->
                     SegmentedButton(
@@ -366,7 +397,7 @@ private fun MoversCard(
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                 )
                 else -> quotes.take(6).forEachIndexed { i, q ->
-                    MoverRow(i + 1, q, kind, q.symbol == selectedSymbol) { onOpen(q.symbol) }
+                    MoverRow(i + 1, q, kind, q.symbol == selectedSymbol, now) { onOpen(q.symbol) }
                 }
             }
         }
@@ -374,7 +405,9 @@ private fun MoversCard(
 }
 
 @Composable
-private fun MoverRow(rank: Int, quote: Quote, kind: Movers, selected: Boolean, onClick: () -> Unit) {
+private fun MoverRow(rank: Int, quote: Quote, kind: Movers, selected: Boolean, now: Long, onClick: () -> Unit) {
+    val freshness = QuoteQuality.freshness(quote, now)
+    val neutral = MaterialTheme.colorScheme.onSurfaceVariant
     Row(
         Modifier
             .fillMaxWidth()
@@ -389,6 +422,8 @@ private fun MoverRow(rank: Int, quote: Quote, kind: Movers, selected: Boolean, o
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.width(22.dp),
         )
+        AssetIcon(quote.symbol, size = 28.dp)
+        Spacer(Modifier.width(8.dp))
         Column(Modifier.weight(1f)) {
             Text(quote.symbol, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1)
             Text(
@@ -400,16 +435,20 @@ private fun MoverRow(rank: Int, quote: Quote, kind: Movers, selected: Boolean, o
             )
         }
         Column(horizontalAlignment = Alignment.End) {
-            Text(Format.price(quote.price), style = MaterialTheme.typography.titleSmall.tabular(), fontWeight = FontWeight.SemiBold)
+            Text(if (freshness == QuoteFreshness.MISSING) "—" else Format.price(quote.price, quote.currency), style = MaterialTheme.typography.titleSmall.tabular(), fontWeight = FontWeight.SemiBold)
             Text(
                 // En "Más operadas" importa el volumen; en las otras, el cambio.
-                if (kind == Movers.ACTIVE) {
+                if (freshness == QuoteFreshness.MISSING) {
+                    "Sin cotización"
+                } else if (freshness == QuoteFreshness.STALE) {
+                    "En caché"
+                } else if (kind == Movers.ACTIVE) {
                     "Vol. ${quote.volume?.let { Format.compact(it.toDouble()) } ?: "—"} · ${Format.percent(quote.changePercent)}"
                 } else {
                     Format.percent(quote.changePercent)
                 },
                 style = MaterialTheme.typography.labelMedium.tabular(),
-                color = if (kind == Movers.ACTIVE) MaterialTheme.colorScheme.onSurfaceVariant else changeColor(quote.change),
+                color = if (kind == Movers.ACTIVE || freshness !in setOf(QuoteFreshness.FRESH, QuoteFreshness.CLOSED)) neutral else marketTone(quote.change),
                 fontWeight = FontWeight.Bold,
             )
         }
@@ -418,16 +457,18 @@ private fun MoverRow(rank: Int, quote: Quote, kind: Movers, selected: Boolean, o
 
 /** Título de una sección con el promedio de lo que se movieron sus símbolos. */
 @Composable
-private fun SectionTitle(section: MarketSection, quotes: Map<String, Quote>) {
-    val changes = section.symbols.mapNotNull { quotes[it.first]?.changePercent }
+private fun SectionTitle(section: MarketSection, quotes: Map<String, Quote>, now: Long) {
+    val changes = section.symbols.mapNotNull {
+        quotes[it.first]?.takeIf { q -> QuoteQuality.freshness(q, now) in setOf(QuoteFreshness.FRESH, QuoteFreshness.CLOSED) }?.changePercent
+    }
     Row(Modifier.padding(start = 6.dp, end = 6.dp, top = 20.dp, bottom = 6.dp), verticalAlignment = Alignment.Bottom) {
         Text(section.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
         if (changes.isNotEmpty()) {
             val avg = changes.average()
             Text(
-                "promedio ${Format.percent(avg)}",
+                "Prom. ${Format.percent(avg)}" + if (changes.size < section.symbols.size) " (${changes.size}/${section.symbols.size})" else "",
                 style = MaterialTheme.typography.labelMedium.tabular(),
-                color = changeColor(avg),
+                color = marketTone(avg),
             )
         }
     }
@@ -435,21 +476,25 @@ private fun SectionTitle(section: MarketSection, quotes: Map<String, Quote>) {
 
 /** Sectores como mapa de calor: más verde o más rojo cuanto más se movió cada uno. */
 @Composable
-private fun Heatmap(section: MarketSection, quotes: Map<String, Quote>, selectedSymbol: String?, onOpen: (String) -> Unit) {
+private fun Heatmap(section: MarketSection, quotes: Map<String, Quote>, selectedSymbol: String?, now: Long, onOpen: (String) -> Unit) {
     BoxWithConstraints(Modifier.fillMaxWidth().padding(4.dp)) {
-        val columns = (maxWidth / 112.dp).toInt().coerceIn(3, 6)
+        val columns = (maxWidth / 112.dp).toInt().coerceIn(2, 6)
         // Primero los que más se movieron, para que el mapa se lea de un vistazo.
-        val ordered = section.symbols.sortedByDescending { quotes[it.first]?.changePercent ?: Double.NEGATIVE_INFINITY }
+        val ordered = section.symbols.sortedByDescending {
+            quotes[it.first]?.takeIf { q -> QuoteQuality.freshness(q, now) in setOf(QuoteFreshness.FRESH, QuoteFreshness.CLOSED) }?.changePercent ?: Double.NEGATIVE_INFINITY
+        }
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             ordered.chunked(columns).forEach { line ->
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     line.forEach { (symbol, name) ->
                         val quote = quotes[symbol]
+                        val freshness = QuoteQuality.freshness(quote, now)
+                        val dated = freshness == QuoteFreshness.STALE || freshness == QuoteFreshness.MISSING
                         Surface(
                             onClick = { onOpen(symbol) },
                             shape = RoundedCornerShape(14.dp),
-                            color = WatchlistWidget.heatColor(quote?.changePercent),
-                            contentColor = Color.White,
+                            color = if (dated) MaterialTheme.colorScheme.surfaceContainerHigh else WatchlistWidget.heatColor(quote?.changePercent),
+                            contentColor = if (dated) MaterialTheme.colorScheme.onSurface else Color.White,
                             border = if (symbol == selectedSymbol) {
                                 androidx.compose.foundation.BorderStroke(2.dp, MaterialTheme.colorScheme.onSurface)
                             } else {
@@ -464,11 +509,15 @@ private fun Heatmap(section: MarketSection, quotes: Map<String, Quote>, selected
                             ) {
                                 Text(name, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(
-                                    quote?.let { Format.percent(it.changePercent) } ?: "—",
+                                    when (freshness) {
+                                        QuoteFreshness.STALE -> "Caché"
+                                        QuoteFreshness.MISSING -> "—"
+                                        else -> quote?.let { Format.percent(it.changePercent) } ?: "—"
+                                    },
                                     style = MaterialTheme.typography.titleMedium.tabular(),
                                     fontWeight = FontWeight.Bold,
                                 )
-                                Text(symbol, style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.8f))
+                                Text(symbol, style = MaterialTheme.typography.labelSmall, color = if (dated) MaterialTheme.colorScheme.onSurfaceVariant else Color.White.copy(alpha = 0.8f))
                             }
                         }
                     }
@@ -480,41 +529,50 @@ private fun Heatmap(section: MarketSection, quotes: Map<String, Quote>, selected
 }
 
 @Composable
-private fun MarketCard(name: String, symbol: String, quote: Quote?, selected: Boolean, onClick: () -> Unit) {
+private fun MarketCard(name: String, symbol: String, quote: Quote?, now: Long, selected: Boolean, onClick: () -> Unit) {
+    val freshness = QuoteQuality.freshness(quote, now)
+    val neutral = MaterialTheme.colorScheme.onSurfaceVariant
+    val tone = if (freshness == QuoteFreshness.STALE || quote == null) neutral else marketTone(quote.change)
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(18.dp),
         color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier.padding(4.dp).fillMaxWidth(),
     ) {
-        Column(Modifier.padding(14.dp)) {
-            Text(name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(symbol, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.height(10.dp))
-            if (quote == null) {
-                Placeholder(Modifier.fillMaxWidth().height(78.dp))
-                return@Column
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                AssetIcon(symbol, size = 24.dp)
+                Column(Modifier.weight(1f)) {
+                    Text(name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(listOfNotNull(symbol, quote?.currency).joinToString(" · "), style = MaterialTheme.typography.labelSmall, color = neutral, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
-            Sparkline(
-                prices = quote.spark,
-                baseline = quote.previousClose,
-                color = changeColor(quote.change),
-                modifier = Modifier.fillMaxWidth().height(36.dp),
-            )
-            Spacer(Modifier.height(10.dp))
-            Row(verticalAlignment = Alignment.Bottom) {
-                Text(
-                    Format.price(quote.price),
-                    style = MaterialTheme.typography.titleMedium.tabular(),
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.weight(1f),
-                    maxLines = 1,
+            if (quote == null || freshness == QuoteFreshness.MISSING) {
+                Spacer(Modifier.height(24.dp))
+                Text("—", style = MaterialTheme.typography.titleMedium)
+                Text("Sin cotización", style = MaterialTheme.typography.labelMedium, color = neutral)
+            } else {
+                Sparkline(
+                    prices = quote.spark,
+                    baseline = quote.previousClose,
+                    color = tone,
+                    modifier = Modifier.fillMaxWidth().height(28.dp),
                 )
                 Text(
-                    Format.percent(quote.changePercent),
-                    style = MaterialTheme.typography.labelLarge.tabular(),
-                    color = changeColor(quote.change),
+                    Format.price(quote.price, quote.currency),
+                    style = MaterialTheme.typography.titleMedium.tabular(),
                     fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    when (freshness) {
+                        QuoteFreshness.STALE -> "En caché"
+                        QuoteFreshness.CLOSED -> "Cierre · ${Format.percent(quote.changePercent)}"
+                        else -> Format.percent(quote.changePercent)
+                    },
+                    style = MaterialTheme.typography.labelMedium.tabular(),
+                    color = tone,
+                    fontWeight = FontWeight.SemiBold,
                 )
             }
         }

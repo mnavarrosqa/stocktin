@@ -41,6 +41,10 @@ data class Quote(
     /** Precio promedio de los últimos 50 y 200 días. */
     val avg50: Double? = null,
     val avg200: Double? = null,
+    /** Cuándo se recibió esta cotización en el teléfono; 0 en cachés de versiones anteriores. */
+    val receivedAt: Long = 0,
+    /** La última petición para este símbolo falló: el precio se muestra solo como referencia. */
+    val refreshFailed: Boolean = false,
 ) {
     val isUp: Boolean get() = change >= 0
     val isOpen: Boolean get() = marketState == "REGULAR" || quoteType == "CRYPTOCURRENCY"

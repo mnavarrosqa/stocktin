@@ -39,6 +39,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
@@ -67,6 +71,8 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.stocktin.R
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.haze
 
 class MainActivity : FragmentActivity() {
 
@@ -203,11 +209,11 @@ private fun App(viewModel: MainViewModel, onUpdate: () -> Unit) {
         ) { SearchScreen(viewModel) }
     }
     // Los avisos (con su Deshacer) salen en un solo lugar para toda la app: arriba de la barra
-    // flotante, o al pie si hay un detalle o la búsqueda encima.
+    // fija, o al pie de la búsqueda.
     val messages = rememberMessages(viewModel)
-    val overBar = isWideScreen() || stack.isEmpty()
+    val overBar = stack.lastOrNull() != Screen.Search
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
-        SnackbarHost(messages, Modifier.navigationBarsPadding().padding(bottom = if (overBar) 88.dp else 8.dp))
+        SnackbarHost(messages, Modifier.navigationBarsPadding().padding(bottom = if (overBar) 72.dp else 8.dp))
     }
     val showDialog by viewModel.updateDialog.collectAsState()
     val update by viewModel.update.collectAsState()
@@ -251,44 +257,57 @@ private fun TabContent(viewModel: MainViewModel, tab: Tab, selectedSymbol: Strin
         when (current) {
             Tab.LISTS -> ListsScreen(viewModel, selectedSymbol, bottomPadding)
             Tab.MARKETS -> MarketsScreen(viewModel, selectedSymbol, bottomPadding)
+            Tab.PORTFOLIO -> PortfolioScreen(viewModel, selectedSymbol, bottomPadding)
             Tab.SETTINGS -> SettingsScreen(viewModel, onUpdate, bottomPadding)
         }
     }
 }
 
-/** Teléfono: la pestaña de fondo, la barra flotante abajo y el detalle o la búsqueda encima. */
+/** Teléfono, incluida la pantalla exterior: cápsula flotante con fondo desenfocado. */
 @Composable
 private fun PhoneLayout(viewModel: MainViewModel, tab: Tab, top: Screen?, onUpdate: () -> Unit) {
     val update by viewModel.update.collectAsState()
-    val navBar = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    Box(Modifier.fillMaxSize()) {
-        TabContent(viewModel, tab, selectedSymbol = null, bottomPadding = 96.dp + navBar, onUpdate = onUpdate)
-        AnimatedVisibility(
-            visible = top == null,
-            enter = slideInVertically { it } + fadeIn(),
-            exit = slideOutVertically { it } + fadeOut(),
-            modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 12.dp),
+    // El detalle mantiene los cuatro destinos. La búsqueda usa el espacio completo para el teclado.
+    val showBar = top != Screen.Search
+    val hazeState = remember { HazeState() }
+    val bottomPadding = if (showBar) FloatingNavClearance else 0.dp
+    // Consumir el inset una sola vez, antes de ubicar contenido y cápsula.
+    Box(
+        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)
+            .then(if (showBar) Modifier.navigationBarsPadding() else Modifier),
+    ) {
+        Box(
+            Modifier.fillMaxSize().then(if (showBar) Modifier.haze(hazeState) else Modifier),
         ) {
+            TabContent(viewModel, tab, selectedSymbol = null, bottomPadding = bottomPadding, onUpdate = onUpdate)
+            PhoneOverlay(viewModel, top, bottomPadding)
+        }
+        if (showBar) {
             FloatingTabBar(
                 current = tab,
                 onSelect = viewModel::selectTab,
-                onSearch = { viewModel.open(Screen.Search) },
+                hazeState = hazeState,
+                modifier = Modifier.align(Alignment.BottomCenter),
                 badge = if (update != null) Tab.SETTINGS else null,
             )
         }
-        // Mantener la última pantalla mientras se anima la salida.
-        var shown by remember { mutableStateOf(top) }
-        if (top != null) shown = top
-        AnimatedVisibility(
-            visible = top != null,
-            enter = slideInHorizontally { it / 3 } + fadeIn(),
-            exit = slideOutHorizontally { it / 3 } + fadeOut(),
-        ) {
-            when (val screen = shown) {
-                Screen.Search -> SearchScreen(viewModel)
-                is Screen.Detail -> DetailScreen(viewModel, screen.symbol)
-                null -> Unit
-            }
+    }
+}
+
+/** Mantiene el detalle o la búsqueda durante la transición de salida. */
+@Composable
+private fun PhoneOverlay(viewModel: MainViewModel, top: Screen?, bottomPadding: Dp) {
+    var shown by remember { mutableStateOf(top) }
+    if (top != null) shown = top
+    AnimatedVisibility(
+        visible = top != null,
+        enter = slideInHorizontally { it / 3 } + fadeIn(),
+        exit = slideOutHorizontally { it / 3 } + fadeOut(),
+    ) {
+        when (val screen = shown) {
+            Screen.Search -> SearchScreen(viewModel)
+            is Screen.Detail -> DetailScreen(viewModel, screen.symbol, bottomPadding = bottomPadding)
+            null -> Unit
         }
     }
 }
@@ -296,27 +315,26 @@ private fun PhoneLayout(viewModel: MainViewModel, tab: Tab, top: Screen?, onUpda
 /**
  * Pantalla ancha (foldable desplegado o tablet): la lista a la izquierda y el detalle a la derecha.
  * En un foldable en modo libro los paneles se separan justo en la bisagra. Con ancho mediano
- * (un foldable desplegado) las pestañas van en la barra flotante abajo de la lista, para no
+ * (un foldable desplegado) las pestañas van en la barra fija abajo de la lista, para no
  * quitarle lugar; recién en tablets grandes pasan a una barra lateral.
  */
 @Composable
 private fun WideLayout(viewModel: MainViewModel, tab: Tab, detail: Screen.Detail?, onUpdate: () -> Unit) {
     val update by viewModel.update.collectAsState()
     val fold = rememberFoldingFeature()
-    val navBar = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val bottomInsets = WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)
     BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
-        val expanded = maxWidth >= 840.dp
-        val railWidth = if (expanded) 80.dp else 0.dp
         val hinge = fold?.takeIf { it.isBook }?.hingeDp()
+        val expanded = maxWidth >= 840.dp && (hinge == null || hinge.first >= 420.dp)
+        val railWidth = if (expanded) 80.dp else 0.dp
         val content = maxWidth - railWidth
         val listWidth = when {
             tab == Tab.SETTINGS -> content
             hinge != null -> (hinge.first - railWidth).coerceAtMost(content - 280.dp).coerceAtLeast(280.dp)
-            expanded -> (content * 0.4f).coerceIn(360.dp, 480.dp)
+            expanded -> (content * 0.44f).coerceIn(328.dp, 480.dp)
             else -> content * 0.5f
         }
         val gap = if (hinge != null && tab != Tab.SETTINGS) hinge.second - hinge.first else 0.dp
-        val bottomPadding = if (expanded) 0.dp else 96.dp + navBar
         Row(Modifier.fillMaxSize()) {
             if (expanded) {
                 NavigationRail(
@@ -340,15 +358,18 @@ private fun WideLayout(viewModel: MainViewModel, tab: Tab, detail: Screen.Detail
                     Spacer(Modifier.weight(1f))
                 }
             }
-            Box(Modifier.width(listWidth).fillMaxHeight()) {
-                TabContent(viewModel, tab, detail?.symbol, bottomPadding = bottomPadding, onUpdate = onUpdate)
+            Column(Modifier.width(listWidth).fillMaxHeight()) {
+                Box(
+                    Modifier.weight(1f).fillMaxWidth()
+                        .then(if (!expanded) Modifier.consumeWindowInsets(bottomInsets) else Modifier),
+                ) {
+                    TabContent(viewModel, tab, detail?.symbol, bottomPadding = 0.dp, onUpdate = onUpdate)
+                }
                 if (!expanded) {
-                    FloatingTabBar(
+                    MainTabBar(
                         current = tab,
                         onSelect = viewModel::selectTab,
-                        onSearch = { viewModel.open(Screen.Search) },
                         badge = if (update != null) Tab.SETTINGS else null,
-                        modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 12.dp),
                     )
                 }
             }
@@ -359,8 +380,8 @@ private fun WideLayout(viewModel: MainViewModel, tab: Tab, detail: Screen.Detail
                     .weight(1f)
                     .fillMaxHeight()
                     .statusBarsPadding()
-                    .padding(8.dp)
-                    .clip(RoundedCornerShape(28.dp))
+                    .padding(horizontal = 8.dp, vertical = 6.dp)
+                    .clip(RoundedCornerShape(20.dp))
                     .background(MaterialTheme.colorScheme.surfaceContainerLow),
             ) {
                 AnimatedContent(targetState = detail?.symbol, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "pane") { symbol ->

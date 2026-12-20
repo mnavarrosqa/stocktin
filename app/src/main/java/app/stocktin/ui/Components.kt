@@ -12,9 +12,10 @@ import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.ui.draw.shadow
 import androidx.compose.foundation.layout.Arrangement
@@ -25,25 +26,31 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -57,8 +64,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -68,92 +76,77 @@ import androidx.compose.ui.unit.dp
 import app.stocktin.R
 import app.stocktin.data.Format
 import app.stocktin.data.Quote
+import app.stocktin.data.QuoteQuality
+import app.stocktin.data.QuoteFreshness
 
 /** Números con todas las cifras del mismo ancho, para que los precios no "bailen" al cambiar. */
 fun TextStyle.tabular() = copy(fontFeatureSettings = "tnum")
 
 /** El ícono de una pestaña; con [badge], un punto que avisa algo (por ejemplo, una versión nueva). */
 @Composable
-fun TabIcon(tab: Tab, contentDescription: String?, badge: Boolean = false) {
+fun TabIcon(tab: Tab, contentDescription: String?, badge: Boolean = false, modifier: Modifier = Modifier) {
     BadgedBox(badge = { if (badge) Badge() }) {
         when (tab) {
-            Tab.LISTS -> Icon(Icons.AutoMirrored.Filled.List, contentDescription)
-            Tab.MARKETS -> Icon(painterResource(R.drawable.ic_tab_markets), contentDescription)
-            Tab.SETTINGS -> Icon(Icons.Filled.Settings, contentDescription)
+            Tab.LISTS -> Icon(Icons.AutoMirrored.Filled.List, contentDescription, modifier)
+            Tab.MARKETS -> Icon(painterResource(R.drawable.ic_tab_markets), contentDescription, modifier)
+            Tab.PORTFOLIO -> Icon(painterResource(R.drawable.ic_wallet), contentDescription, modifier)
+            Tab.SETTINGS -> Icon(Icons.Filled.Settings, contentDescription, modifier)
         }
     }
 }
 
-/**
- * Pestañas en una píldora que flota sobre el contenido, con el botón de búsqueda al lado (como
- * en las apps actuales de Google y Apple): la lista llega hasta el borde y la barra no le quita lugar.
- */
+/** Navegación compacta de ancho completo, sin la cápsula alta de Material. */
 @Composable
-fun FloatingTabBar(
+fun MainTabBar(
     current: Tab,
     onSelect: (Tab) -> Unit,
-    onSearch: () -> Unit,
     modifier: Modifier = Modifier,
     badge: Tab? = null,
 ) {
-    Row(
-        modifier,
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Surface(
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.97f),
-            shadowElevation = 10.dp,
+    val colors = MaterialTheme.colorScheme
+    Surface(modifier = modifier.fillMaxWidth(), color = colors.surfaceContainerLow, tonalElevation = 0.dp) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
         ) {
-            Row(Modifier.padding(6.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            HorizontalDivider(color = colors.outlineVariant)
+            Row(
+                Modifier.fillMaxWidth().selectableGroup(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Tab.entries.forEach { item ->
-                    TabPill(item, selected = item == current, badge = item == badge, onClick = { onSelect(item) })
+                    val selected = item == current
+                    val color = if (selected) colors.primary else colors.onSurfaceVariant
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 60.dp)
+                            .testTag("tab-" + item.name)
+                            .selectable(selected = selected, role = Role.Tab, onClick = { onSelect(item) })
+                            .padding(horizontal = 2.dp, vertical = 5.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
+                    ) {
+                        Box(
+                            Modifier.width(24.dp).height(3.dp).clip(RoundedCornerShape(2.dp))
+                                .background(if (selected) colors.primary else Color.Transparent),
+                        )
+                        CompositionLocalProvider(LocalContentColor provides color) {
+                            TabIcon(item, null, badge = item == badge, modifier = Modifier.size(26.dp).testTag("nav-icon-" + item.name))
+                        }
+                        Text(
+                            item.label,
+                            color = color,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
-        }
-        Surface(
-            onClick = onSearch,
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.primary,
-            contentColor = MaterialTheme.colorScheme.onPrimary,
-            shadowElevation = 10.dp,
-            modifier = Modifier.size(56.dp),
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(Icons.Filled.Search, contentDescription = "Buscar", modifier = Modifier.size(26.dp))
-            }
-        }
-    }
-}
-
-/** Una pestaña: solo el ícono, o el ícono con su nombre cuando está elegida. */
-@Composable
-private fun TabPill(tab: Tab, selected: Boolean, badge: Boolean, onClick: () -> Unit) {
-    val background by animateColorAsState(
-        if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-        label = "tabBackground",
-    )
-    val content by animateColorAsState(
-        if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-        label = "tabContent",
-    )
-    Row(
-        Modifier
-            .height(48.dp)
-            .clip(CircleShape)
-            .background(background)
-            .selectable(selected = selected, onClick = onClick, role = Role.Tab)
-            .padding(horizontal = 16.dp)
-            .animateContentSize(),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        CompositionLocalProvider(LocalContentColor provides content) {
-            TabIcon(tab, contentDescription = if (selected) null else tab.label, badge = badge)
-        }
-        if (selected) {
-            Spacer(Modifier.width(8.dp))
-            Text(tab.label, style = MaterialTheme.typography.labelLarge, color = content, maxLines = 1)
         }
     }
 }
@@ -183,37 +176,40 @@ fun QuoteRow(
         when {
             dragging -> MaterialTheme.colorScheme.surfaceContainerHigh
             selected -> MaterialTheme.colorScheme.secondaryContainer
-            else -> MaterialTheme.colorScheme.surface
+            else -> MaterialTheme.colorScheme.surfaceContainerLow
         },
         label = "rowBackground",
     )
     val elevation by animateDpAsState(if (dragging) 8.dp else 0.dp, label = "rowElevation")
     // En paneles angostos (la mitad de un foldable) se saca el minigráfico para que entre el nombre.
     BoxWithConstraints {
-        val compact = maxWidth < 380.dp
+        val compact = maxWidth < 371.dp
+        val maxPriceWidth = maxWidth * 0.43f
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(MaterialTheme.colorScheme.surface)
-                .padding(horizontal = 8.dp)
+                .padding(horizontal = 12.dp, vertical = 2.dp)
                 .shadow(elevation, RoundedCornerShape(16.dp))
                 .clip(RoundedCornerShape(16.dp))
                 .background(background)
                 .then(dragModifier)
                 .clickable(enabled = !editing, onClick = onClick)
-                .padding(horizontal = 12.dp, vertical = 12.dp),
+                .padding(horizontal = 12.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(Modifier.weight(if (compact) 1f else 1.4f)) {
+            AssetIcon(symbol, size = if (compact) 28.dp else 32.dp)
+            Spacer(Modifier.width(8.dp))
+            Column(Modifier.weight(if (compact) 1f else 1.65f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(symbol, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1)
+                    Text(symbol, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                     if (gainPercent != null && !editing) {
                         // En cartera: la billetera acá y, abajo, cuánto ganás desde que compraste.
                         Spacer(Modifier.width(6.dp))
                         Icon(
                             painterResource(R.drawable.ic_wallet),
                             contentDescription = "En tu cartera",
-                            tint = changeColor(gainPercent),
+                            tint = marketTone(gainPercent),
                             modifier = Modifier.size(13.dp),
                         )
                     }
@@ -224,14 +220,14 @@ fun QuoteRow(
                             Text(
                                 Format.percent(gainPercent) + " · ",
                                 style = MaterialTheme.typography.bodySmall.tabular(),
-                                color = changeColor(gainPercent),
+                                color = marketTone(gainPercent),
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
                                 softWrap = false,
                             )
                         }
                         Text(
-                            quote.name,
+                            if (QuoteQuality.freshness(quote) == QuoteFreshness.STALE) "Caché · ${quote.name}" else quote.name,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -253,10 +249,7 @@ fun QuoteRow(
                 return@Row
             }
             if (quote == null) {
-                // Mientras llega la primera cotización: la forma de la fila, sin números.
-                Placeholder(Modifier.width(60.dp).height(26.dp))
-                Spacer(Modifier.width(12.dp))
-                Placeholder(Modifier.width(150.dp).height(30.dp))
+                Text("Sin cotización", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 return@Row
             }
             if (!compact) {
@@ -265,17 +258,14 @@ fun QuoteRow(
                 Sparkline(
                     prices = quote.spark,
                     baseline = quote.previousClose,
-                    color = changeColor(quote.change),
+                    color = marketTone(quote.change),
                     modifier = Modifier.weight(1f).widthIn(max = 180.dp).height(32.dp),
                 )
                 Spacer(Modifier.width(10.dp))
             }
             Column(horizontalAlignment = Alignment.End) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    FlashingPrice(symbol, quote.price, priceWidth)
-                    Spacer(Modifier.width(10.dp))
-                    ChangePill(quote, showValue, onToggleValue)
-                }
+                FlashingPrice(symbol, quote.price, priceWidth.coerceAtMost(maxPriceWidth), quote.currency)
+                ChangePill(quote, showValue, onToggleValue)
                 val ext = quote.extChangePercent
                 if (quote.extSession != null && ext != null) {
                     Row(Modifier.padding(top = 3.dp)) {
@@ -287,7 +277,7 @@ fun QuoteRow(
                         Text(
                             Format.percent(ext),
                             style = MaterialTheme.typography.bodySmall.tabular(),
-                            color = changeColor(ext),
+                            color = marketTone(ext),
                             fontWeight = FontWeight.Medium,
                         )
                     }
@@ -334,7 +324,7 @@ fun SwipeToRemove(enabled: Boolean, onRemove: () -> Unit, content: @Composable (
 
 /** El precio, con un destello verde o rojo cuando cambia (como en las apps de los brokers). */
 @Composable
-private fun FlashingPrice(symbol: String, price: Double, width: Dp) {
+private fun FlashingPrice(symbol: String, price: Double, width: Dp, currency: String?) {
     val flash = remember(symbol) { Animatable(Color.Transparent) }
     var last by remember(symbol) { mutableStateOf(price) }
     LaunchedEffect(symbol, price) {
@@ -345,11 +335,12 @@ private fun FlashingPrice(symbol: String, price: Double, width: Dp) {
         }
     }
     Text(
-        Format.price(price),
-        style = MaterialTheme.typography.titleMedium.tabular(),
+        listOfNotNull(currency, Format.price(price, currency)).joinToString(" "),
+        style = MaterialTheme.typography.titleSmall.tabular(),
         fontWeight = FontWeight.SemiBold,
         // Ancho mínimo fijo: así los minigráficos quedan alineados en columna.
         textAlign = TextAlign.End,
+        maxLines = 1,
         modifier = Modifier
             .widthIn(min = width)
             .clip(RoundedCornerShape(6.dp))
@@ -367,21 +358,14 @@ fun Placeholder(modifier: Modifier) {
 /** Etiqueta con el cambio del día. Tocarla alterna entre porcentaje y dinero. */
 @Composable
 fun ChangePill(quote: Quote, showValue: Boolean, onClick: () -> Unit) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(10.dp),
-        color = changeColor(quote.change),
-        contentColor = Color.White,
-        modifier = Modifier.widthIn(min = 78.dp),
-    ) {
-        Box(Modifier.padding(horizontal = 9.dp, vertical = 5.dp), contentAlignment = Alignment.CenterEnd) {
-            Text(
-                if (showValue) Format.change(quote.change) else Format.percent(quote.changePercent),
-                fontWeight = FontWeight.Bold,
-                style = MaterialTheme.typography.labelLarge.tabular(),
-            )
-        }
-    }
+    Text(
+        text = if (showValue) Format.change(quote.change, quote.currency) else Format.percent(quote.changePercent),
+        fontWeight = FontWeight.SemiBold,
+        style = MaterialTheme.typography.labelMedium.tabular(),
+        color = marketTone(quote.change),
+        textAlign = TextAlign.End,
+        modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable(onClick = onClick).padding(horizontal = 4.dp, vertical = 5.dp),
+    )
 }
 
 /** Muestra los mensajes de la app como snackbar, con su botón (por ejemplo, Deshacer). */

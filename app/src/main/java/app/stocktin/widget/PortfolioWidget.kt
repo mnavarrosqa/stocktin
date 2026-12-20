@@ -17,6 +17,8 @@ import androidx.glance.Image
 import androidx.glance.ImageProvider
 import androidx.glance.LocalContext
 import androidx.glance.LocalSize
+import androidx.glance.action.ActionParameters
+import androidx.glance.action.actionParametersOf
 import androidx.glance.action.actionStartActivity
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
@@ -53,9 +55,11 @@ import app.stocktin.data.PortfolioHistory
 import app.stocktin.data.PortfolioTotal
 import app.stocktin.data.Position
 import app.stocktin.data.Quote
+import app.stocktin.data.QuoteQuality
 import app.stocktin.data.Repository
 import app.stocktin.data.Settings
 import app.stocktin.ui.MainActivity
+import app.stocktin.ui.Tab
 import kotlin.math.roundToInt
 
 /**
@@ -76,14 +80,14 @@ class PortfolioWidget : GlanceAppWidget() {
                 val quotes by repository.quotes.collectAsState()
                 val holdings by repository.holdings.collectAsState()
                 val history by repository.history.collectAsState()
-                val lastRefresh by repository.lastRefresh.collectAsState()
+                val coverage = QuoteQuality.coverage(holdings.keys, quotes)
                 Content(
                     holdings = holdings.values,
                     quotes = quotes,
                     p = WidgetPalette.of(WidgetTheme.from(prefs[WidgetKeys.THEME])),
                     hidden = hidden,
                     history = history,
-                    updated = lastRefresh.takeIf { it > 0 }?.let { Format.time(it) },
+                    updated = coverage.latestReceipt.takeIf { it > 0 }?.let { Format.time(it) },
                 )
             }
         }
@@ -100,6 +104,7 @@ class PortfolioWidget : GlanceAppWidget() {
     ) {
         val size = LocalSize.current
         val totals = Portfolio.totals(holdings, quotes)
+        val coverage = QuoteQuality.coverage(holdings.map { it.symbol }, quotes)
         val padding = if (size.width < 180.dp) 12.dp else 16.dp
         Column(
             modifier = GlanceModifier
@@ -108,12 +113,18 @@ class PortfolioWidget : GlanceAppWidget() {
                 .widgetCorners()
                 .background(p.background)
                 .padding(horizontal = padding, vertical = if (size.height < 110.dp) 10.dp else 14.dp)
-                .clickable(actionStartActivity<MainActivity>()),
+                .clickable(actionStartActivity<MainActivity>(actionParametersOf(ActionParameters.Key<String>(MainActivity.EXTRA_TAB) to Tab.PORTFOLIO.name))),
             verticalAlignment = if (size.height < 100.dp) Alignment.CenterVertically else Alignment.Top,
         ) {
             val main = totals.firstOrNull()
+            if (coverage.warning != null) {
+                // En tamaños pequeños no presentar un total incompleto sin espacio para explicarlo.
+                Text("Cartera · datos parciales", style = TextStyle(color = p.secondary, fontSize = 12.sp, fontWeight = FontWeight.Bold))
+                Text(coverage.warning, style = TextStyle(color = p.secondary, fontSize = 11.sp))
+                if (size.height < 150.dp) return@Column
+            }
             // Bajito (2×1) no entra el título: queda el total y el cambio del día.
-            if (size.height >= 100.dp || main == null) Header(p, updated.takeIf { size.width >= 200.dp && main != null })
+            if (size.height >= 100.dp || main == null) Header(p, updated.takeIf { size.width >= 200.dp && main != null && coverage.warning == null })
             if (main == null) {
                 Spacer(GlanceModifier.defaultWeight())
                 Text(

@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import app.stocktin.data.AgendaEvent
 import app.stocktin.data.Backup
+import app.stocktin.data.BackupData
 import app.stocktin.data.AgendaInfo
 import app.stocktin.data.Alert
 import app.stocktin.data.AlertKind
@@ -48,6 +49,7 @@ import kotlinx.coroutines.launch
 enum class Tab(val label: String) {
     LISTS("Listas"),
     MARKETS("Mercados"),
+    PORTFOLIO("Cartera"),
     SETTINGS("Ajustes"),
 }
 
@@ -87,6 +89,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val repository = Repository.get(app)
     private val settings = Settings(app)
     private val updater = Updater(app)
+    val isQa = !updater.supportsSelfUpdate
 
     val lists = repository.lists
     val quotes = repository.quotes
@@ -97,47 +100,113 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val history = repository.history
     val trades = repository.trades
 
-    fun addTrade(symbol: String, date: String, shares: Double, price: Double, buy: Boolean) {
-        repository.addTrade(Trade(java.util.UUID.randomUUID().toString().take(8), symbol, date, shares, price, buy))
-        ensureQuotes(listOf(symbol))
-        widgetsChanged()
-    }
+    val openingHoldings = repository.openingHoldings
+    val dataReadError = repository.dataReadError
+    val hasRecovery = repository.hasRecovery
 
-    fun removeTrade(trade: Trade) {
-        repository.removeTrade(trade)
-        widgetsChanged()
-        _message.value = Message("Operación borrada", "Deshacer") { repository.addTrade(trade) }
-    }
+    /** No mostrar éxito ni cerrar un editor si no se pudo guardar. */
+    private inline fun <T> userEdit(block: () -> T): T? =
+        try {
+            block()
+        } catch (e: Exception) {
+            showMessage(editError(e))
+            null
+        }
 
-    fun setNote(symbol: String, text: String) = repository.setNote(symbol, text)
+    private fun editError(e: Exception): String =
+        if (e is IllegalArgumentException || e is IllegalStateException) e.message ?: "No se pudo guardar el cambio"
+        else "No se pudo guardar el cambio. Tus datos anteriores quedaron intactos."
 
-    /** Escribe la copia de seguridad en el archivo que eligió el usuario. */
-    fun exportBackup(uri: android.net.Uri) {
-        viewModelScope.launch {
-            runCatching {
-                val text = repository.exportBackup()
-                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    getApplication<Application>().contentResolver.openOutputStream(uri, "wt")!!.use { it.write(text.toByteArray()) }
-                }
-            }.onSuccess { showMessage("Copia guardada. Guardala en Drive o mandátela para no perderla.") }
-                .onFailure { showMessage("No se pudo guardar la copia") }
+    fun addTrade(symbol: String, date: String, shares: Double, price: Double, buy: Boolean): String? {
+        return try {
+            repository.addTrade(Trade(java.util.UUID.randomUUID().toString().take(8), symbol, date, shares, price, buy))
+            ensureQuotes(listOf(symbol))
+            widgetsChanged()
+            null
+        } catch (e: Exception) {
+            editError(e)
         }
     }
 
-    /** Lee una copia de seguridad y reemplaza listas, cartera, alertas y notas. */
-    fun importBackup(uri: android.net.Uri) {
+    fun removeTrade(trade: Trade): String? {
+        return try {
+            repository.removeTrade(trade)
+            widgetsChanged()
+            _message.value = Message("Operación borrada", "Deshacer") {
+                if (userEdit { repository.addTrade(trade) } != null) widgetsChanged()
+            }
+            null
+        } catch (e: Exception) {
+            editError(e)
+        }
+    }
+
+    fun setNote(symbol: String, text: String) {
+        userEdit { repository.setNote(symbol, text) }
+    }
+
+    /** Escribe la copia de seguridad en el archivo que eligió el usuario. */
+    fun exportBackup(uri: android.net.Uri, recovery: Boolean = false) {
         viewModelScope.launch {
             runCatching {
-                val text = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    getApplication<Application>().contentResolver.openInputStream(uri)!!.use { it.readBytes().decodeToString() }
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    val text = if (recovery) repository.exportRecovery() else repository.exportBackup()
+                    getApplication<Application>().contentResolver.openOutputStream(uri, "wt")!!.use { it.write(text.toByteArray()) }
                 }
-                repository.importBackup(text)
-            }.onSuccess { data ->
-                selectList(repository.lists.value.first().id)
+            }.onSuccess { showMessage("Copia guardada. Guardala en Drive o mandátela para no perderla.") }
+                .onFailure { showMessage(it.message ?: "No se pudo guardar la copia") }
+        }
+    }
+
+    private val _backupPreview = MutableStateFlow<BackupData?>(null)
+    val backupPreview = _backupPreview.asStateFlow()
+    private val _backupBusy = MutableStateFlow(false)
+    val backupBusy = _backupBusy.asStateFlow()
+
+    /** Valida y muestra los conteos antes de pedir confirmación. */
+    fun prepareBackup(uri: android.net.Uri) {
+        if (_backupBusy.value) return
+        _backupPreview.value = null
+        _backupBusy.value = true
+        viewModelScope.launch {
+            try {
+                _backupPreview.value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    getApplication<Application>().contentResolver.openInputStream(uri)!!.use(Backup::readImport)
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                showMessage(e.message ?: "No se pudo leer la copia")
+            } finally {
+                _backupBusy.value = false
+            }
+        }
+    }
+
+    fun cancelBackup() {
+        if (!_backupBusy.value) _backupPreview.value = null
+    }
+
+    fun confirmBackup() {
+        val preview = _backupPreview.value ?: return
+        if (_backupBusy.value) return
+        _backupBusy.value = true
+        viewModelScope.launch {
+            try {
+                val data = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { repository.importBackup(preview) }
+                _backupPreview.value = null
+                selectList(data.lists.first().id)
                 widgetsChanged()
                 refresh(quiet = true)
                 showMessage("Listo: recuperamos ${Backup.summary(data)}")
-            }.onFailure { showMessage(it.message ?: "No se pudo leer la copia") }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                showMessage(e.message ?: "No se pudo recuperar la copia")
+                _backupPreview.value = null
+            } finally {
+                _backupBusy.value = false
+            }
         }
     }
     val econLoading = repository.econLoading
@@ -210,7 +279,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val _saveBattery = MutableStateFlow(settings.saveBatteryWhenClosed)
     val saveBattery: StateFlow<Boolean> = _saveBattery.asStateFlow()
 
-    private val _autoCheckUpdates = MutableStateFlow(settings.autoCheckUpdates)
+    private val _autoCheckUpdates = MutableStateFlow(!isQa && settings.autoCheckUpdates)
     val autoCheckUpdates: StateFlow<Boolean> = _autoCheckUpdates.asStateFlow()
 
     private val _update = MutableStateFlow<UpdateState?>(null)
@@ -284,7 +353,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (visible && state is UpdateState.Installing) _update.value = UpdateState.Available(state.release)
         if (visible && System.currentTimeMillis() - lastAttempt > LIVE_REFRESH_MS) {
             refresh(quiet = true)
-            if (_tab.value == Tab.MARKETS) refreshMarkets()
         }
     }
 
@@ -295,16 +363,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { repository.refreshCalendar() }
         // Con las cotizaciones guardadas ya se pueden corregir los promedios en pesos mal leídos.
         fixMistypedPesos()
-        afterUpdate()
-        if (settings.autoCheckUpdates && System.currentTimeMillis() - settings.lastUpdateCheck > UPDATE_CHECK_INTERVAL_MS) {
-            checkForUpdates(manual = false)
+        dataReadError.value?.let(::showMessage)
+        if (!isQa) {
+            afterUpdate()
+            if (settings.autoCheckUpdates && System.currentTimeMillis() - settings.lastUpdateCheck > UPDATE_CHECK_INTERVAL_MS) {
+                checkForUpdates(manual = false)
+            }
         }
         // Con la app a la vista, los precios se actualizan solos cada medio minuto.
         viewModelScope.launch {
             while (isActive) {
                 if (foreground && System.currentTimeMillis() - lastAttempt > LIVE_REFRESH_MS) {
                     refresh(quiet = true)
-                    if (_tab.value == Tab.MARKETS) refreshMarkets()
                 }
                 _now.value = System.currentTimeMillis()
                 delay(5_000)
@@ -314,9 +384,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun refresh(quiet: Boolean = false) {
         lastAttempt = System.currentTimeMillis()
+        if (quiet && refreshing.value) return
+        val markets = _tab.value == Tab.MARKETS
+        val extra = STRIP_SYMBOLS.map { it.first } + if (markets) MARKET_SYMBOLS + Dollar.SYMBOLS else emptyList()
+        if (markets) loadMovers(_moversKind.value)
         viewModelScope.launch {
-            val result = Widgets.refresh(getApplication(), extra = STRIP_SYMBOLS.map { it.first })
-            if (!quiet && result.isFailure) showMessage("No se pudo actualizar. Revisá la conexión.")
+            val result = Widgets.refresh(getApplication(), extra = extra)
+            if (!quiet) {
+                if (result.isFailure) showMessage("No se pudo actualizar. Revisá la conexión.")
+                else result.getOrNull()?.takeIf { !it.complete }?.let {
+                    showMessage("Actualización parcial: ${it.missing.size} símbolos sin cotización nueva")
+                }
+            }
             fixMistypedPesos()
         }
     }
@@ -331,12 +410,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (_movers.value[kind] == null) loadMovers(kind)
     }
 
+    private val moversAttempts = mutableMapOf<Movers, Long>()
+    private val moversLoading = mutableSetOf<Movers>()
+
     private fun loadMovers(kind: Movers) {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (kind in moversLoading || moversAttempts[kind]?.let { now - it < 120_000 } == true) return
+        moversAttempts[kind] = now
+        moversLoading.add(kind)
         viewModelScope.launch {
-            runCatching { YahooApi.movers(kind) }.onSuccess { list ->
+            try {
+                val list = YahooApi.movers(kind)
                 _movers.update { it + (kind to list) }
                 repository.putQuotes(list)
-            }
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { /* conservar los últimos movimientos */ }
+            finally { moversLoading.remove(kind) }
         }
     }
 
@@ -390,7 +479,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun createList(name: String) {
-        val list = repository.createList(name)
+        val list = userEdit { repository.createList(name) } ?: return
         selectList(list.id)
         widgetsChanged()
     }
@@ -406,7 +495,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Arma una lista sugerida y la abre. */
     fun addSuggested(list: SuggestedList) {
-        val created = repository.createList(list.name, list.symbols)
+        val created = userEdit { repository.createList(list.name, list.symbols) } ?: return
         selectList(created.id)
         widgetsChanged()
         viewModelScope.launch { repository.refresh(list.symbols) }
@@ -414,31 +503,30 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun renameList(id: String, name: String) {
-        repository.renameList(id, name)
+        if (userEdit { repository.renameList(id, name) } == null) return
         widgetsChanged()
     }
 
     fun deleteList(id: String) {
-        repository.deleteList(id)
+        if (userEdit { repository.deleteList(id) } == null) return
         if (_currentList.value == id) selectList(repository.lists.value.first().id)
         widgetsChanged()
     }
 
-    fun moveList(id: String, delta: Int) = repository.moveList(id, delta)
+    fun moveList(id: String, delta: Int) { userEdit { repository.moveList(id, delta) } }
 
     fun toggleSymbol(symbol: String, listId: String = _currentList.value) {
         val list = repository.list(listId) ?: return
         if (symbol in list.symbols) {
             removeSymbol(symbol, list.id)
         } else {
-            repository.addSymbol(list.id, symbol)
+            if (userEdit { repository.addSymbol(list.id, symbol) } == null) return
             rememberSearch(symbol)
             if (repository.quotes.value[symbol] == null) {
                 viewModelScope.launch { repository.refresh(listOf(symbol)) }
             }
             _message.value = Message("$symbol agregado a ${list.name}", "Deshacer") {
-                repository.removeSymbol(list.id, symbol)
-                widgetsChanged()
+                if (userEdit { repository.removeSymbol(list.id, symbol) } != null) widgetsChanged()
             }
             widgetsChanged()
         }
@@ -448,17 +536,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun removeSymbol(symbol: String, listId: String = _currentList.value) {
         val list = repository.list(listId) ?: return
         val index = list.symbols.indexOf(symbol).takeIf { it >= 0 } ?: return
-        repository.removeSymbol(list.id, symbol)
+        if (userEdit { repository.removeSymbol(list.id, symbol) } == null) return
         _message.value = Message("$symbol quitado de ${list.name}", "Deshacer") {
-            repository.insertSymbol(list.id, symbol, index)
-            widgetsChanged()
+            if (userEdit { repository.insertSymbol(list.id, symbol, index) } != null) widgetsChanged()
         }
         widgetsChanged()
     }
 
     /** Nuevo orden de la lista actual, arrastrando y soltando: pasa a orden personalizado. */
     fun setOrder(symbols: List<String>) {
-        repository.setOrder(_currentList.value, symbols)
+        if (userEdit { repository.setOrder(_currentList.value, symbols) } == null) return
         setSortMode(SortMode.CUSTOM)
         widgetsChanged()
     }
@@ -489,7 +576,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun moveSymbol(symbol: String, delta: Int) {
-        repository.moveSymbol(_currentList.value, symbol, delta)
+        if (userEdit { repository.moveSymbol(_currentList.value, symbol, delta) } == null) return
         widgetsChanged()
     }
 
@@ -632,6 +719,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun setAutoCheckUpdates(enabled: Boolean) {
+        if (isQa) return
         settings.autoCheckUpdates = enabled
         _autoCheckUpdates.value = enabled
     }
@@ -639,12 +727,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Crea una alerta para cuando [symbol] llegue a [target] (sube o baja según el precio de ahora). */
     fun addAlert(symbol: String, target: Double) {
         val price = repository.quotes.value[symbol]?.price ?: return
-        val alert = repository.addAlert(symbol, target, price)
+        val alert = userEdit { repository.addAlert(symbol, target, price) } ?: return
         showMessage("Te avisamos cuando $symbol ${if (alert.above) "suba" else "baje"} a ${Format.price(target)}")
     }
 
     fun addSignalAlert(symbol: String, kind: AlertKind) {
-        repository.addSignalAlert(symbol, kind)
+        if (userEdit { repository.addSignalAlert(symbol, kind) } == null) return
         showMessage(
             when (kind) {
                 AlertKind.YEAR_HIGH -> "Te avisamos cuando $symbol toque su máximo del año"
@@ -655,14 +743,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun addMoveAlert(symbol: String, percent: Double) {
-        repository.addMoveAlert(symbol, percent)
+        if (userEdit { repository.addMoveAlert(symbol, percent) } == null) return
         showMessage("Te avisamos cuando $symbol se mueva más de ${Format.percent(percent).removePrefix("+")} en un día")
     }
 
     fun removeAlert(alert: Alert) {
-        repository.removeAlert(alert.id)
+        if (userEdit { repository.removeAlert(alert.id) } == null) return
         _message.value = Message("Alerta de ${alert.symbol} borrada", "Deshacer") {
-            repository.restoreAlert(alert)
+            userEdit { repository.restoreAlert(alert) }
+            Unit
         }
     }
 
@@ -693,8 +782,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (settings.pesosFixed) return
         val quotes = repository.quotes.value
         if (repository.holdings.value.keys.any { it.endsWith(".BA") && quotes[it] == null }) return
+        if (dataReadError.value != null) return
+        val fixed = userEdit { repository.fixMistypedPesos() } ?: return
         settings.pesosFixed = true
-        val fixed = repository.fixMistypedPesos()
         if (fixed.isEmpty()) return
         showMessage(
             "Corregimos el precio promedio de " + fixed.joinToString { "${it.symbol} (${Format.pesos(it.cost)})" } +
@@ -702,18 +792,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
-    fun setHolding(symbol: String, shares: Double, cost: Double) {
-        repository.setHolding(symbol, shares, cost)
+    fun setHolding(symbol: String, shares: Double, cost: Double): Boolean {
+        if (userEdit { repository.setHolding(symbol, shares, cost) } == null) return false
         ensureQuotes(listOf(symbol))
         widgetsChanged()
+        return true
     }
 
-    fun removeHolding(symbol: String) {
-        val old = repository.holdings.value[symbol] ?: return
-        repository.removeHolding(symbol)
+    fun removeHolding(symbol: String): Boolean {
+        val old = repository.holdings.value[symbol] ?: return false
+        if (userEdit { repository.removeHolding(symbol) } == null) return false
+        widgetsChanged()
         _message.value = Message("$symbol salió de tu cartera", "Deshacer") {
-            repository.setHolding(old.symbol, old.shares, old.cost)
+            if (userEdit { repository.setHolding(old.symbol, old.shares, old.cost) } != null) widgetsChanged()
         }
+        return true
     }
 
     fun showMessage(text: String) {
@@ -727,7 +820,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     // Actualizaciones de la app
 
     fun checkForUpdates(manual: Boolean) {
-        if (_checkingUpdates.value) return
+        if (isQa || _checkingUpdates.value) return
         _checkingUpdates.value = true
         viewModelScope.launch {
             runCatching { updater.checkForUpdate() }
@@ -752,6 +845,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * permiso para instalar apps la primera vez, o el navegador si la descarga falla de entrada.
      */
     fun installUpdate(): android.content.Intent? {
+        if (isQa) return null
         val state = _update.value as? UpdateState.Available ?: return null
         _updateDialog.value = false
         if (!updater.canInstall()) {
@@ -792,7 +886,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun loadReleases() {
-        if (_releases.value != null) return
+        if (isQa || _releases.value != null) return
         viewModelScope.launch {
             _releases.value = runCatching { updater.releases() }.getOrElse {
                 showMessage("No se pudo cargar el historial de versiones")

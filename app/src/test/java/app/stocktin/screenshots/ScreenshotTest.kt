@@ -2,13 +2,18 @@ package app.stocktin.screenshots
 
 import android.content.Context
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -21,6 +26,10 @@ import androidx.work.Configuration
 import androidx.work.testing.SynchronousExecutor
 import androidx.work.testing.WorkManagerTestInitHelper
 import app.stocktin.data.Repository
+import app.stocktin.data.Quote
+import app.stocktin.data.QuoteRefresh
+import java.time.LocalDate
+import java.time.ZoneId
 import app.stocktin.data.YahooApi
 import app.stocktin.ui.MainActivity
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
@@ -67,6 +76,17 @@ class ScreenshotTest {
         // Una cartera chica para que se vean la tarjeta de arriba y "Tu posición".
         Repository.get(context).setHolding("NVDA", 12.0, 160.0)
         Repository.get(context).setHolding("AAPL", 5.0, 245.0)
+        val repository = Repository.get(context)
+        // Historial ficticio SOLO para capturas/pruebas, mediante el mismo método de persistencia.
+        val symbols = repository.holdings.value.keys.toSet()
+        for (days in 21L downTo 1L) {
+            val at = LocalDate.now().minusDays(days).atTime(12, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+            val known = symbols.associateWith { symbol ->
+                val price = 170.0 + (21 - days) * 2.0 + kotlin.math.sin(days.toDouble()) * 10
+                Quote(symbol, symbol, price, 0.0, 0.0, price, "USD", "CLOSED", time = at / 1000, receivedAt = at)
+            }
+            repository.recordHistory(QuoteRefresh(symbols, known), at)
+        }
         WorkManagerTestInitHelper.initializeTestWorkManager(
             context,
             Configuration.Builder().setExecutor(SynchronousExecutor()).build(),
@@ -92,8 +112,6 @@ class ScreenshotTest {
     private fun openSymbol(symbol: String) {
         val list = compose.onAllNodes(hasScrollToNodeAction()).onFirst()
         list.performScrollToNode(hasText(symbol))
-        // Queda pegado abajo, debajo de la barra flotante: se sube un poco más.
-        list.performTouchInput { swipeUp(startY = bottom * 0.6f, endY = bottom * 0.3f) }
         settle()
         compose.onAllNodesWithText(symbol).onFirst().performClick()
     }
@@ -123,6 +141,9 @@ class ScreenshotTest {
     @Test
     fun newList() {
         launch()
+        compose.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToNode(hasText("Nueva"))
+        compose.onAllNodes(hasScrollToNodeAction()).onFirst().performTouchInput { swipeUp(startY = bottom * .7f, endY = bottom * .45f) }
+        settle()
         compose.onNodeWithText("Nueva").performClick()
         settle()
         captureScreenRoboImage("screenshots/01e_nueva_lista.png")
@@ -147,10 +168,29 @@ class ScreenshotTest {
     }
 
     @Test
+    fun portfolioTabAndPrivacy() {
+        launch()
+        compose.onNodeWithTag("tab-PORTFOLIO").performClick()
+        settle()
+        compose.onNodeWithText("Valor de tu cartera").assertExists()
+        shot("02b_cartera")
+        compose.onNodeWithContentDescription("Ocultar saldo").performClick()
+        settle()
+        compose.onNodeWithText("Historial oculto").assertExists()
+        compose.onNodeWithContentDescription("Mostrar saldo").performClick()
+        settle()
+        compose.onNodeWithText("Historial oculto").assertDoesNotExist()
+        compose.onNodeWithTag("tab-LISTS").performClick()
+        settle()
+        compose.onNodeWithContentDescription("Buscar").assertExists()
+    }
+
+    @Test
     fun markets() {
         launch()
-        compose.onNodeWithContentDescription("Mercados").performClick()
+        compose.onNodeWithTag("tab-MARKETS").performClick()
         settle()
+        compose.onNodeWithContentDescription("Actualizar mercados").assertExists()
         shot("03_mercados")
         compose.onRoot().performTouchInput { swipeUp() }
         settle()
@@ -172,7 +212,7 @@ class ScreenshotTest {
     @Test
     fun agendaEvent() {
         launch()
-        compose.onNodeWithContentDescription("Mercados").performClick()
+        compose.onNodeWithTag("tab-MARKETS").performClick()
         settle()
         // El primer evento de la agenda que no sea un balance (depende del día en que corre).
         val label = listOf("Empleo", "Inflación", "PBI", "Fed").first { compose.onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() }
@@ -210,7 +250,23 @@ class ScreenshotTest {
         launch()
         openSymbol("NVDA")
         settle()
-        compose.onNodeWithText("Editar").performScrollTo().performClick()
+        val edit = compose.onNodeWithText("Editar")
+        edit.performScrollTo()
+        settle()
+        // performScrollTo solo considera el viewport del scroll, no la cápsula superpuesta.
+        // Como en un teléfono, desplazamos la acción hasta dejarla completamente por encima
+        // de la barra antes de tocarla.
+        val bar = compose.onNodeWithTag("floating-tab-bar", useUnmergedTree = true)
+        val barTop = bar.fetchSemanticsNode().boundsInRoot.top
+        if (edit.fetchSemanticsNode().boundsInRoot.bottom >= barTop) {
+            compose.onRoot().performTouchInput { swipeUp(startY = bottom * 0.72f, endY = bottom * 0.52f, durationMillis = 650) }
+            settle()
+        }
+        org.junit.Assert.assertTrue(
+            "Editar tiene que quedar visible por encima de la cápsula",
+            edit.fetchSemanticsNode().boundsInRoot.bottom < bar.fetchSemanticsNode().boundsInRoot.top,
+        )
+        edit.assertIsDisplayed().performClick()
         settle()
         compose.onNodeWithText("CEDEARs").performClick()
         settle()
@@ -240,12 +296,127 @@ class ScreenshotTest {
     @Test
     fun settings() {
         launch()
-        compose.onNodeWithContentDescription("Ajustes").performClick()
+        compose.onNodeWithTag("tab-SETTINGS").performClick()
         settle()
         shot("07_ajustes")
         compose.onRoot().performTouchInput { swipeUp() }
         settle()
         shot("07b_ajustes_abajo")
+    }
+
+    /** Pantalla exterior angosta: todos los destinos y acciones se ven y responden. */
+    @Test
+    @Config(qualifiers = COVER)
+    fun foldedCoverNavigation() {
+        launch()
+        fun assertBar() {
+            compose.onNodeWithTag("floating-tab-bar", useUnmergedTree = true).assertIsDisplayed()
+            listOf("LISTS", "MARKETS", "PORTFOLIO", "SETTINGS").forEach { tab ->
+                compose.onNodeWithTag("tab-$tab").assertIsDisplayed()
+                compose.onNodeWithTag("nav-icon-$tab", useUnmergedTree = true).assertIsDisplayed()
+            }
+        }
+        assertBar()
+        compose.onNodeWithTag("tab-LISTS").assertIsSelected()
+        listOf("Buscar", "Actualizar", "Más").forEach { label ->
+            compose.onNodeWithContentDescription(label, useUnmergedTree = true).assertIsDisplayed()
+        }
+        shot("21_plegado_listas")
+        compose.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToNode(hasText("NVDA"))
+        settle()
+        compose.onNodeWithTag("asset-logo-NVDA", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithContentDescription("Más").performClick()
+        settle()
+        compose.onNodeWithText("Ordenar y quitar símbolos").assertIsDisplayed()
+        compose.onNodeWithText("Ordenar y quitar símbolos").performClick()
+        settle()
+        compose.onNodeWithText("Listo").assertIsDisplayed().performClick()
+        settle()
+        openSymbol("NVDA")
+        settle()
+        assertBar()
+        compose.onNodeWithContentDescription("Nueva alerta de precio", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithContentDescription("En tus listas", useUnmergedTree = true).assertIsDisplayed()
+        shot("22_plegado_detalle")
+        // La lista queda compuesta detrás del detalle durante la navegación.
+        // Comprobar el logo de la cabecera, no el de la fila de origen.
+        compose.onNode(
+            hasTestTag("asset-logo-NVDA") and hasAnyAncestor(hasTestTag("detail-quote-header")),
+            useUnmergedTree = true,
+        ).assertIsDisplayed()
+        compose.onNodeWithTag("tab-MARKETS").performClick()
+        settle()
+        assertBar()
+        compose.onNodeWithTag("tab-MARKETS").assertIsSelected()
+        compose.onNodeWithContentDescription("Actualizar mercados", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithContentDescription("Buscar", useUnmergedTree = true).assertIsDisplayed()
+        shot("23_plegado_mercados")
+        compose.onNodeWithTag("tab-PORTFOLIO").performClick()
+        settle()
+        assertBar()
+        compose.onNodeWithContentDescription("Actualizar", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithTag("tab-SETTINGS").performClick()
+        settle()
+        assertBar()
+        compose.onNodeWithContentDescription("Buscar", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithContentDescription("Buscar").performClick()
+        settle()
+        compose.onNodeWithTag("floating-tab-bar", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithContentDescription("Volver").performClick()
+        settle()
+        assertBar()
+        compose.onNodeWithTag("tab-SETTINGS").assertIsSelected()
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h700dp-night-xxhdpi")
+    fun foldedCoverDark() {
+        launch()
+        compose.onNodeWithTag("floating-tab-bar", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithTag("nav-icon-LISTS", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithTag("nav-icon-SETTINGS", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithContentDescription("Buscar", useUnmergedTree = true).assertIsDisplayed()
+        shot("24_plegado_oscuro")
+    }
+
+    @Test
+    @Config(qualifiers = COVER)
+    fun foldedCoverElasticTransition() {
+        launch()
+        val indicator = compose.onNodeWithTag("floating-tab-indicator", useUnmergedTree = true)
+        val lists = compose.onNodeWithTag("tab-LISTS")
+        val markets = compose.onNodeWithTag("tab-MARKETS")
+        val original = indicator.fetchSemanticsNode().boundsInRoot
+        shot("25_elastica_inicio")
+        compose.mainClock.autoAdvance = false
+        try {
+            markets.performClick()
+            compose.mainClock.advanceTimeBy(112)
+            val moving = indicator.fetchSemanticsNode().boundsInRoot
+            org.junit.Assert.assertTrue("Debe estirarse durante la transición", moving.width > original.width + 1f)
+            org.junit.Assert.assertTrue("Debe avanzar hacia Mercados", moving.center.x > original.center.x)
+            shot("26_elastica_estiramiento")
+
+            // Una pulsación durante el movimiento retargetea la misma pastilla.
+            compose.onNodeWithTag("tab-SETTINGS").performClick()
+            compose.mainClock.advanceTimeBy(48)
+            lists.performClick()
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+        settle()
+        lists.assertIsSelected()
+        val returned = indicator.fetchSemanticsNode().boundsInRoot
+        org.junit.Assert.assertEquals(original.width, returned.width, 2f)
+        org.junit.Assert.assertEquals(original.center.x, returned.center.x, 2f)
+        markets.performClick()
+        settle()
+        markets.assertIsSelected()
+        val target = markets.fetchSemanticsNode().boundsInRoot
+        val arrived = indicator.fetchSemanticsNode().boundsInRoot
+        org.junit.Assert.assertEquals(target.width, arrived.width, 2f)
+        org.junit.Assert.assertEquals(target.center.x, arrived.center.x, 2f)
+        shot("27_elastica_destino")
     }
 
     @Test
@@ -282,6 +453,7 @@ class ScreenshotTest {
     }
 }
 
+const val COVER = "w320dp-h700dp-xxhdpi"
 const val FOLD = "w690dp-h800dp-xhdpi"
 const val TABLET = "w1280dp-h800dp-land-mdpi"
 private const val PHONE_SIZE = "w411dp-h914dp"

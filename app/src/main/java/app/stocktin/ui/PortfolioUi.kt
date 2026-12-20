@@ -1,6 +1,21 @@
 package app.stocktin.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.text.style.TextOverflow
+import app.stocktin.data.QuoteFreshness
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -8,6 +23,8 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -75,9 +92,11 @@ import app.stocktin.data.ChartRange
 import app.stocktin.data.Format
 import app.stocktin.data.Holding
 import app.stocktin.data.Portfolio
+import app.stocktin.data.PortfolioLedger
 import app.stocktin.data.PortfolioTotal
 import app.stocktin.data.Position
 import app.stocktin.data.Quote
+import app.stocktin.data.QuoteQuality
 import app.stocktin.data.Trades
 import app.stocktin.data.Trade
 import java.util.Locale
@@ -119,7 +138,7 @@ private fun GainText(value: Double, percent: Double, style: androidx.compose.ui.
     Text(
         if (LocalHideBalance.current) Format.percent(percent) else "${Format.change(value, currency)} (${Format.percent(percent)})",
         style = style.tabular(),
-        color = changeColor(value),
+        color = marketTone(value),
         fontWeight = FontWeight.SemiBold,
     )
 }
@@ -137,7 +156,7 @@ private fun allocationColors(): List<Color> = listOf(
 /** "▲ +56.77 (+1.33%) hoy" en una pastilla verde o roja. */
 @Composable
 private fun GainPill(value: Double, percent: Double, suffix: String, currency: String? = null) {
-    val color = changeColor(value)
+    val color = marketTone(value)
     Surface(shape = RoundedCornerShape(50), color = color.copy(alpha = 0.14f), contentColor = color) {
         Row(Modifier.padding(horizontal = 10.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(if (value >= 0) "▲" else "▼", style = MaterialTheme.typography.labelSmall)
@@ -181,130 +200,201 @@ private fun AllocationBar(allocation: List<Pair<String, Double>>) {
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun PortfolioCard(holdings: Collection<Holding>, quotes: Map<String, Quote>, onToggleHidden: () -> Unit, onClick: () -> Unit) {
+fun PortfolioCard(
+    holdings: Collection<Holding>,
+    quotes: Map<String, Quote>,
+    onToggleHidden: () -> Unit,
+    history: Map<String, Map<String, Double>> = emptyMap(),
+    now: Long = System.currentTimeMillis(),
+    expanded: Boolean = false,
+    onClick: (() -> Unit)? = null,
+) {
     val totals = Portfolio.totals(holdings, quotes)
-    val background = Brush.linearGradient(
-        listOf(MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.85f)),
-    )
+    val coverage = QuoteQuality.coverage(holdings.map { it.symbol }, quotes, now)
+    var selectedCurrency by remember { mutableStateOf<String?>(null) }
+    val main = totals.firstOrNull { it.currency == selectedCurrency } ?: totals.firstOrNull()
     Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(28.dp),
-        color = Color.Transparent,
-        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 5.dp),
     ) {
-        Column(Modifier.background(background).padding(start = 20.dp, end = 12.dp, top = 6.dp, bottom = 18.dp)) {
+        Column(Modifier.padding(horizontal = 15.dp, vertical = if (expanded) 10.dp else 5.dp), verticalArrangement = Arrangement.spacedBy(if (expanded) 7.dp else 4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(painterResource(R.drawable.ic_wallet), null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text("Tu cartera", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                Text("Valor de tu cartera", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
                 HideBalanceButton(onToggleHidden)
-                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null)
+                if (onClick != null) IconButton(onClick = onClick) {
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Ver cartera")
+                }
             }
-            val main = totals.firstOrNull()
+            coverage.warning?.let {
+                Text("Total estimado · $it", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             if (main == null) {
-                Text("Esperando cotizaciones…", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp))
+                Text("Esperando cotizaciones…", style = MaterialTheme.typography.bodyMedium)
                 return@Column
             }
-            val p = main.position
-            Column(Modifier.padding(end = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(shownMoney(p.value, main.currency), style = MaterialTheme.typography.headlineLarge.tabular(), fontWeight = FontWeight.Bold)
-                // Si no entra al lado de la pastilla (números largos), la ganancia total baja de renglón.
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    GainPill(p.dayChange, p.dayPercent, "hoy", main.currency)
-                    Column {
-                        Text("Ganancia total", style = MaterialTheme.typography.labelSmall)
-                        GainText(p.gain, p.gainPercent, MaterialTheme.typography.labelLarge, main.currency)
+            if (totals.size > 1) {
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    totals.forEach { total ->
+                        FilterChip(selected = total.currency == main.currency, onClick = { selectedCurrency = total.currency },
+                            label = { Text(total.currency ?: "Sin moneda") })
+                    }
+                }
+            }
+            val pos = main.position
+            Text(shownMoney(pos.value, main.currency), style = (if (expanded) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.headlineSmall).tabular(), fontWeight = FontWeight.Bold)
+            GainPill(pos.dayChange, pos.dayPercent, "hoy", main.currency)
+            val ccl = Dollar.rates(quotes, now).ccl
+            val usd = totals.firstOrNull { it.currency == "USD" }?.position?.value
+            val ars = totals.firstOrNull { it.currency == "ARS" }?.position?.value
+            if (coverage.warning == null && ccl != null && ccl > 0 && usd != null && ars != null) {
+                Text("Total combinado ≈ " + shownMoney(usd + ars / ccl, "USD") + " (al CCL)",
+                    style = MaterialTheme.typography.labelMedium.tabular(), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            main.currency?.let { currency ->
+                if (LocalHideBalance.current) {
+                    Text("Historial oculto", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else if (expanded) {
+                    HistoryChart(history, currency)
+                } else {
+                    CompactPortfolioHistory(history, currency, now)
+                }
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            if (expanded) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text("Ganancia total", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        GainText(pos.gain, pos.gainPercent, MaterialTheme.typography.labelLarge, main.currency)
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text("Posiciones", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(holdings.size.toString(), style = MaterialTheme.typography.labelLarge.tabular(), fontWeight = FontWeight.SemiBold)
                     }
                 }
                 AllocationBar(Portfolio.allocation(holdings, quotes, main.currency))
-                // Pesos y dólares juntos, pasando los pesos al dólar CCL.
-                val ccl = Dollar.rates(quotes).ccl
-                val usd = totals.firstOrNull { it.currency == "USD" }?.position?.value
-                val ars = totals.firstOrNull { it.currency == "ARS" }?.position?.value
-                if (ccl != null && usd != null && ars != null) {
-                    Text(
-                        "Todo junto ≈ ${shownMoney(usd + ars / ccl, "USD")} (los pesos, al CCL)",
-                        style = MaterialTheme.typography.labelLarge.tabular(),
-                    )
+            } else {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("Ganancia total", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    GainText(pos.gain, pos.gainPercent, MaterialTheme.typography.labelMedium, main.currency)
                 }
-                totals.drop(1).forEach { other ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(shownMoney(other.position.value, other.currency), style = MaterialTheme.typography.titleSmall.tabular(), fontWeight = FontWeight.SemiBold)
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            "hoy ${Format.percent(other.position.dayPercent)}",
-                            style = MaterialTheme.typography.labelMedium.tabular(),
-                            color = changeColor(other.position.dayChange),
-                        )
-                    }
+                Spacer(Modifier.height(3.dp))
+            }
+            totals.filter { it.currency != main.currency }.forEach { other ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(shownMoney(other.position.value, other.currency), style = MaterialTheme.typography.titleSmall.tabular(), fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.width(8.dp))
+                    Text("hoy " + Format.percent(other.position.dayPercent), style = MaterialTheme.typography.labelMedium.tabular(), color = marketTone(other.position.dayChange))
                 }
             }
         }
     }
 }
 
-/** La cartera completa: cada posición con su valor y su ganancia; tocar una abre el detalle. */
+/** Solo puntos diarios realmente guardados; nunca sintetizar un gráfico intradiario. */
+@Composable
+private fun CompactPortfolioHistory(history: Map<String, Map<String, Double>>, currency: String, now: Long) {
+    var range by remember(currency) { mutableStateOf("1M") }
+    val days = when (range) { "1M" -> 31L; "3M" -> 92L; "1A" -> 366L; else -> null }
+    val today = java.time.Instant.ofEpochMilli(now).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+    val from = days?.let { today.minusDays(it).toString() }.orEmpty()
+    val series = remember(history, currency, from) { PortfolioHistory.series(history, currency, from).filter { it.second.isFinite() && it.second > 0 } }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (series.size >= 2) {
+            val values = series.map { it.second }
+            Text("Evolución diaria · " + currency, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Sparkline(values, values.first(), marketTone(values.last() - values.first()), Modifier.fillMaxWidth().height(56.dp))
+        } else {
+            Text("Historial diario insuficiente para este período.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            listOf("1M", "3M", "1A", "Todo").forEach { option ->
+                Text(
+                    option, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold,
+                    color = if (range == option) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.clip(RoundedCornerShape(8.dp))
+                        .background(if (range == option) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+                        .selectable(selected = range == option, onClick = { range = option }, role = Role.Tab)
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                )
+            }
+        }
+    }
+}
+
+/** Destino principal dedicado a tus posiciones; sigue abriendo el detalle y la edición existentes. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PortfolioSheet(
-    holdings: Collection<Holding>,
-    quotes: Map<String, Quote>,
-    onOpen: (String) -> Unit,
-    onDismiss: () -> Unit,
-    history: Map<String, Map<String, Double>> = emptyMap(),
-) {
-    val totals = Portfolio.totals(holdings, quotes)
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(Modifier.verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 16.dp)) {
-            Text(
-                "Tu cartera",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(horizontal = 24.dp),
+fun PortfolioScreen(viewModel: MainViewModel, selectedSymbol: String?, bottomPadding: Dp) {
+    val holdings by viewModel.holdings.collectAsState()
+    val quotes by viewModel.quotes.collectAsState()
+    val history by viewModel.history.collectAsState()
+    val now by viewModel.now.collectAsState()
+    val refreshing by viewModel.refreshing.collectAsState()
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Cartera", fontWeight = FontWeight.Bold) },
+                actions = {
+                    IconButton(onClick = { viewModel.open(Screen.Search) }) { Icon(Icons.Filled.Search, "Buscar") }
+                    IconButton(onClick = { viewModel.refresh() }, enabled = !refreshing) { Icon(Icons.Filled.Refresh, "Actualizar") }
+                },
             )
-            totals.firstOrNull()?.currency?.let { HistoryChart(history, it) }
-            totals.forEach { total ->
-                val p = total.position
-                Row(Modifier.padding(horizontal = 24.dp, vertical = 8.dp), verticalAlignment = Alignment.Bottom) {
-                    Text(shownMoney(p.value, total.currency), style = MaterialTheme.typography.titleMedium.tabular(), modifier = Modifier.weight(1f))
-                    GainText(p.gain, p.gainPercent, MaterialTheme.typography.bodyMedium, total.currency)
+        },
+    ) { padding ->
+        PullToRefreshBox(isRefreshing = refreshing, onRefresh = { viewModel.refresh() },
+            modifier = Modifier.fillMaxSize().padding(top = padding.calculateTopPadding())) {
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = bottomPadding + 16.dp)) {
+                if (holdings.isEmpty()) {
+                    item {
+                        Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Icon(painterResource(R.drawable.ic_wallet), null, modifier = Modifier.size(36.dp), tint = MaterialTheme.colorScheme.primary)
+                            Text("Tu cartera todavía está vacía", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Text("Buscá un activo y cargá tu posición desde su detalle.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Button(onClick = { viewModel.open(Screen.Search) }) { Text("Buscar un activo") }
+                        }
+                    }
+                } else {
+                    item(key = "portfolio-summary") {
+                        PortfolioCard(holdings.values, quotes, viewModel::toggleHideBalance, history, now, expanded = true)
+                    }
+                    item(key = "positions-title") {
+                        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("Tus posiciones", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                            TextButton(onClick = { viewModel.open(Screen.Search) }) { Text("+ Agregar") }
+                        }
+                    }
+                    // Mantener agrupación por moneda; no ordenar pesos y dólares por valor nominal.
+                    val sorted = holdings.values.sortedWith(compareBy<Holding> { quotes[it.symbol]?.currency ?: "" }.thenBy { it.symbol })
+                    items(sorted, key = { it.symbol }) { holding ->
+                        val quote = quotes[holding.symbol]?.takeIf(QuoteQuality::valid)
+                        val position = quote?.let { Portfolio.position(holding, it) }
+                        val stale = QuoteQuality.freshness(quote, now) == QuoteFreshness.STALE
+                        Surface(
+                            onClick = { viewModel.open(Screen.Detail(holding.symbol)) },
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (selectedSymbol == holding.symbol) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 3.dp),
+                        ) {
+                            Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                AssetIcon(holding.symbol, size = 30.dp)
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text(holding.symbol, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(shownShares(holding.shares) + " unidades" + if (stale) " · Caché" else "",
+                                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text(position?.let { shownMoney(it.value, quote?.currency) } ?: "Sin cotización", style = MaterialTheme.typography.titleSmall.tabular())
+                                    if (position != null) GainText(position.gain, position.gainPercent, MaterialTheme.typography.labelMedium, quote?.currency)
+                                }
+                            }
+                        }
+                    }
                 }
             }
-            HorizontalDivider(Modifier.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.outlineVariant)
-            val rows = holdings.map { h -> Triple(h, quotes[h.symbol], quotes[h.symbol]?.let { Portfolio.position(h, it) }) }
-                .sortedByDescending { it.third?.value ?: 0.0 }
-            rows.forEach { (h, q, p) ->
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .clickable { onOpen(h.symbol) }
-                        .padding(horizontal = 24.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(h.symbol, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        Text(
-                            "${shownShares(h.shares)} × ${Format.price(h.cost, q?.currency)}",
-                            style = MaterialTheme.typography.bodySmall.tabular(),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Column(horizontalAlignment = Alignment.End) {
-                        Text(p?.let { shownMoney(it.value, q?.currency) } ?: "—", style = MaterialTheme.typography.titleSmall.tabular())
-                        if (p != null) GainText(p.gain, p.gainPercent, MaterialTheme.typography.bodySmall, q?.currency)
-                    }
-                }
-            }
-            Text(
-                "Para cargar o cambiar una posición, abrí el símbolo → Tu posición. Los totales se separan por moneda.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
-            )
         }
     }
 }
@@ -318,8 +408,12 @@ private fun HistoryChart(history: Map<String, Map<String, Double>>, currency: St
     var range by remember { mutableStateOf(HISTORY_RANGES.last()) }
     var selected by remember(range) { mutableStateOf<Int?>(null) }
     val from = range.second?.let { java.time.LocalDate.now().minusDays(it).toString() }.orEmpty()
-    val series = PortfolioHistory.series(history, currency, from)
-    Column(Modifier.padding(horizontal = 24.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    val series = PortfolioHistory.series(history, currency, from).filter { it.second.isFinite() && it.second > 0 }
+    Column(Modifier.padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (LocalHideBalance.current) {
+            Text("Historial oculto", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            return@Column
+        }
         if (series.size < 2) {
             Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.fillMaxWidth()) {
                 Text(
@@ -332,7 +426,7 @@ private fun HistoryChart(history: Map<String, Map<String, Double>>, currency: St
             return@Column
         }
         val values = series.map { it.second }
-        val shownIndex = selected ?: values.lastIndex
+        val shownIndex = selected?.coerceIn(0, values.lastIndex) ?: values.lastIndex
         val change = values[shownIndex] - values.first()
         val percent = if (values.first() > 0) change / values.first() * 100 else 0.0
         val day = java.time.LocalDate.parse(series[shownIndex].first)
@@ -356,7 +450,7 @@ private fun HistoryChart(history: Map<String, Map<String, Double>>, currency: St
             range = if ((range.second ?: 400L) <= 31L) ChartRange.MONTH else ChartRange.YEAR,
             modifier = Modifier.fillMaxWidth().height(180.dp),
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             HISTORY_RANGES.forEach { r ->
                 FilterChip(selected = r == range, onClick = { range = r }, label = { Text(r.first) })
             }
@@ -509,18 +603,20 @@ fun HoldingSheet(
     targets: List<HoldingTarget>,
     initial: Int,
     onSelect: (HoldingTarget) -> Unit,
-    onSave: (symbol: String, shares: Double, cost: Double) -> Unit,
-    onRemove: (symbol: String) -> Unit,
+    onSave: (symbol: String, shares: Double, cost: Double) -> Boolean,
+    onRemove: (symbol: String) -> Boolean,
     onDismiss: () -> Unit,
     trades: List<Trade> = emptyList(),
-    onAddTrade: (symbol: String, date: String, shares: Double, price: Double, buy: Boolean) -> Unit = { _, _, _, _, _ -> },
-    onRemoveTrade: (Trade) -> Unit = {},
+    openingHoldings: Map<String, Holding> = emptyMap(),
+    onAddTrade: (symbol: String, date: String, shares: Double, price: Double, buy: Boolean) -> String? = { _, _, _, _, _ -> null },
+    onRemoveTrade: (Trade) -> String? = { null },
 ) {
     var selected by remember { mutableStateOf(initial.coerceIn(0, targets.lastIndex)) }
     var tradeDialog by remember { mutableStateOf<Boolean?>(null) }
+    var tradeError by remember(selected) { mutableStateOf<String?>(null) }
     val target = targets.getOrElse(selected) { targets.first() }
-    var sharesText by remember(selected) { mutableStateOf(target.holding?.shares?.let(::shares).orEmpty()) }
-    var costText by remember(selected, target.price != null) {
+    var sharesText by remember(selected, target.holding) { mutableStateOf(target.holding?.shares?.let { if (target.currency == "ARS") shares(it).replace(".", ",") else shares(it) }.orEmpty()) }
+    var costText by remember(selected, target.holding, target.price != null) {
         mutableStateOf((target.holding?.cost ?: target.price)?.let { if (target.currency == "ARS") Format.pesos(it) else plainPrice(it) }.orEmpty())
     }
     val local = target.currency == "ARS"
@@ -596,18 +692,26 @@ fun HoldingSheet(
             )
             Button(
                 onClick = {
-                    if (shares != null && cost != null) onSave(target.symbol, shares, cost)
-                    onDismiss()
+                    if (shares != null && cost != null && onSave(target.symbol, shares, cost)) onDismiss()
                 },
                 enabled = shares != null && cost != null,
                 modifier = Modifier.fillMaxWidth().height(52.dp),
             ) { Text("Guardar") }
             } else {
                 // Con operaciones cargadas, la cantidad y el promedio salen de ellas.
-                val summary = Trades.summarize(target.symbol, targetTrades)
+                val opening = openingHoldings[target.symbol]
+                val summary = Trades.summarize(target.symbol, targetTrades, opening)
                 Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text("Según tus operaciones", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                        if (!PortfolioLedger.isConsistent(target.symbol, targetTrades, opening, target.holding)) {
+                            Text("La posición guardada y las operaciones anteriores no coinciden. Revisá el historial antes de agregar otra operación.",
+                                color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                        }
+                        opening?.let {
+                            Text("Saldo inicial: ${shownShares(it.shares)} a ${Format.price(it.cost, target.currency)} de promedio (sin fecha)",
+                                style = MaterialTheme.typography.bodySmall)
+                        }
                         Text(
                             summary.holding?.let { "${shares(it.shares)} a ${Format.price(it.cost, target.currency)} de promedio" } ?: "Vendiste todo",
                             style = MaterialTheme.typography.titleMedium.tabular(),
@@ -637,16 +741,18 @@ fun HoldingSheet(
                         Text("${shares(trade.shares)} × ${Format.price(trade.price, target.currency)}", style = MaterialTheme.typography.bodyMedium.tabular())
                         Text(tradeDate(trade.date), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    IconButton(onClick = { onRemoveTrade(trade) }) { Icon(Icons.Filled.Close, "Borrar operación") }
+                    IconButton(onClick = { tradeError = onRemoveTrade(trade) }) { Icon(Icons.Filled.Close, "Borrar operación") }
                 }
             }
             if (targetTrades.isEmpty()) {
                 Text(
-                    "Si cargás cada compra y venta con su fecha, el precio promedio se calcula solo y se marcan en el gráfico.",
+                    if (target.holding != null) "Tu posición manual se conserva como saldo inicial sin fecha. Las compras y ventas se suman o restan a ese saldo."
+                    else "Si cargás cada compra y venta con su fecha, el precio promedio se calcula solo y se marcan en el gráfico.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+            tradeError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = { tradeDialog = true }, modifier = Modifier.weight(1f)) { Text("+ Compra") }
                 OutlinedButton(onClick = { tradeDialog = false }, modifier = Modifier.weight(1f)) { Text("+ Venta") }
@@ -654,8 +760,7 @@ fun HoldingSheet(
             if (target.holding != null && targetTrades.isEmpty()) {
                 TextButton(
                     onClick = {
-                        onRemove(target.symbol)
-                        onDismiss()
+                        if (onRemove(target.symbol)) onDismiss()
                     },
                     modifier = Modifier.align(Alignment.CenterHorizontally),
                 ) { Text("Sacar de la cartera", color = MaterialTheme.colorScheme.error) }
@@ -672,6 +777,7 @@ fun HoldingSheet(
             buy = buy,
             local = local,
             price = target.price,
+            opening = target.holding?.takeIf { trades.none { t -> t.symbol == target.symbol } },
             onSave = { date, q, p -> onAddTrade(target.symbol, date, q, p, buy) },
             onDismiss = { tradeDialog = null },
         )
@@ -685,9 +791,11 @@ private fun tradeDate(date: String): String = runCatching {
 /** Cargar una compra o una venta: el día, cuántas y a qué precio. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun TradeDialog(buy: Boolean, local: Boolean, price: Double?, onSave: (date: String, shares: Double, price: Double) -> Unit, onDismiss: () -> Unit) {
+private fun TradeDialog(buy: Boolean, local: Boolean, price: Double?, opening: Holding?,
+    onSave: (date: String, shares: Double, price: Double) -> String?, onDismiss: () -> Unit) {
     var date by remember { mutableStateOf(java.time.LocalDate.now()) }
     var picking by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
     var sharesText by remember { mutableStateOf("") }
     var priceText by remember { mutableStateOf(price?.let { if (local) Format.pesos(it) else plainPrice(it) }.orEmpty()) }
     val shares = Alerts.parsePrice(sharesText, pesos = local)
@@ -697,6 +805,8 @@ private fun TradeDialog(buy: Boolean, local: Boolean, price: Double?, onSave: (d
         title = { Text(if (buy) "Nueva compra" else "Nueva venta") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (opening != null) Text("Se usa tu posición actual como saldo inicial, sin inventar una fecha de compra.",
+                    style = MaterialTheme.typography.bodySmall)
                 OutlinedButton(onClick = { picking = true }, modifier = Modifier.fillMaxWidth()) { Text("Fecha: " + tradeDate(date.toString())) }
                 OutlinedTextField(
                     value = sharesText,
@@ -714,13 +824,16 @@ private fun TradeDialog(buy: Boolean, local: Boolean, price: Double?, onSave: (d
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     modifier = Modifier.fillMaxWidth(),
                 )
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
             }
         },
         confirmButton = {
             TextButton(
                 onClick = {
-                    if (shares != null && unit != null) onSave(date.toString(), shares, unit)
-                    onDismiss()
+                    if (shares != null && unit != null) {
+                        error = onSave(date.toString(), shares, unit)
+                        if (error == null) onDismiss()
+                    }
                 },
                 enabled = shares != null && unit != null,
             ) { Text("Guardar") }

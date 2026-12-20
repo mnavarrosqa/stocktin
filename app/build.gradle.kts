@@ -34,16 +34,34 @@ android {
         }
     }
     val signing = signingConfigs.findByName("stocktin") ?: signingConfigs.getByName("debug")
+    // Clave QA opcional, distinta de la oficial. Sin ella, la variante usa únicamente debug.
+    val qaKeystore = System.getenv("STOCKTIN_QA_KEYSTORE_FILE")?.let { file(it) }?.takeIf { it.exists() }
+    val qaSigning = if (qaKeystore != null) {
+        signingConfigs.create("stocktinQa") {
+            storeFile = qaKeystore
+            storeType = "PKCS12"
+            storePassword = System.getenv("STOCKTIN_QA_KEYSTORE_PASSWORD")
+            keyAlias = System.getenv("STOCKTIN_QA_KEY_ALIAS") ?: "stocktin-qa"
+            keyPassword = System.getenv("STOCKTIN_QA_KEYSTORE_PASSWORD")
+        }
+    } else signingConfigs.getByName("debug")
 
     buildTypes {
         debug {
-            signingConfig = signing
+            signingConfig = signingConfigs.getByName("debug")
         }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signing
+        }
+        create("qa") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".qa"
+            versionNameSuffix = "-qa"
+            matchingFallbacks += listOf("release")
+            signingConfig = qaSigning
         }
     }
     compileOptions {
@@ -64,7 +82,7 @@ android {
 
 // Las capturas de pantalla (src/test/.../screenshots) corren aparte, con recordRoborazziDebug.
 tasks.withType<Test>().configureEach {
-    if (name.contains("Release")) exclude("**/screenshots/**")
+    if (name.contains("Release") || name.contains("Qa")) exclude("**/screenshots/**")
 }
 
 dependencies {
@@ -79,6 +97,7 @@ dependencies {
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.compose.material.icons)
     implementation(libs.androidx.compose.ui.tooling.preview)
+    implementation(libs.haze)
     debugImplementation(libs.androidx.compose.ui.tooling)
 
     implementation(libs.androidx.glance.appwidget)

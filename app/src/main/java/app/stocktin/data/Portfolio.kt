@@ -42,7 +42,7 @@ object Portfolio {
      * símbolos sin cotización todavía no se cuentan.
      */
     fun totals(holdings: Collection<Holding>, quotes: Map<String, Quote>): List<PortfolioTotal> =
-        holdings.mapNotNull { h -> quotes[h.symbol]?.let { q -> q.currency to position(h, q) } }
+        holdings.mapNotNull { h -> quotes[h.symbol]?.takeIf(QuoteQuality::valid)?.let { q -> q.currency to position(h, q) } }
             .groupBy({ it.first }, { it.second })
             .map { (currency, positions) -> PortfolioTotal(currency, positions.reduce(Position::plus), positions.size) }
             .sortedByDescending { it.position.value }
@@ -53,7 +53,7 @@ object Portfolio {
      */
     fun allocation(holdings: Collection<Holding>, quotes: Map<String, Quote>, currency: String?, max: Int = 5): List<Pair<String, Double>> {
         val values = holdings.mapNotNull { h ->
-            val q = quotes[h.symbol]?.takeIf { it.currency == currency } ?: return@mapNotNull null
+            val q = quotes[h.symbol]?.takeIf { it.currency == currency && QuoteQuality.valid(it) } ?: return@mapNotNull null
             h.symbol to h.shares * q.price
         }.filter { it.second > 0 }.sortedByDescending { it.second }
         val total = values.sumOf { it.second }

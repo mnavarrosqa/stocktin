@@ -51,7 +51,7 @@ class Settings(context: Context) {
 
     /** Usar los colores del fondo de pantalla (Material You) en vez del verde de Stocktin. */
     var dynamicColor: Boolean
-        get() = prefs.getBoolean("dynamic_color", true)
+        get() = prefs.getBoolean("dynamic_color", false)
         set(value) = prefs.edit().putBoolean("dynamic_color", value).apply()
 
     /** Última versión de la que se mostraron las novedades (0 = todavía ninguna). */

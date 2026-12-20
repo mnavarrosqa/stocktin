@@ -1,0 +1,13 @@
+{
+  "app": "stocktin",
+  "version": 1,
+  "exportedAt": "2026-12-19T00:00:00Z",
+  "lists": [
+    {"id": "qa-list", "name": "Mi lista QA", "symbols": ["AAPL", "NVDA"]}
+  ],
+  "holdings": [{"symbol": "AAPL", "shares": 10, "cost": 100}],
+  "alerts": [],
+  "notes": {"AAPL": "Datos ficticios de prueba"},
+  "trades": [],
+  "history": {}
+}

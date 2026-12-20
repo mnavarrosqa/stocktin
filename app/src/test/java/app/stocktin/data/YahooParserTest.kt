@@ -76,7 +76,7 @@ class YahooParserTest {
 
     @Test
     fun `sin cotizacion completa se arma con el grafico`() {
-        val quote = YahooParser.quoteFromChart(YahooParser.parseChart(chartJson))
+        val quote = requireNotNull(YahooParser.quoteFromChart(YahooParser.parseChart(chartJson)))
         assertEquals(712.2, quote.price, 1e-9)
         assertEquals(7.8, quote.change, 1e-9)
         assertEquals(7.8 / 704.4 * 100, quote.changePercent, 1e-9)

@@ -37,6 +37,11 @@ class Updater(context: Context) {
     class RateLimited : java.io.IOException("GitHub limitó las consultas")
 
     private val appContext = context.applicationContext
+    val supportsSelfUpdate: Boolean get() = UpdatePolicy.allowsProductionUpdates(appContext.packageName)
+
+    private fun requireProductionUpdates() {
+        check(supportsSelfUpdate) { "Stocktin QA se actualiza únicamente instalando el APK de pruebas" }
+    }
 
     val installedVersionCode: Int
         get() = appContext.packageManager.getPackageInfo(appContext.packageName, 0).longVersionCode.toInt()
@@ -50,6 +55,7 @@ class Updater(context: Context) {
      * móviles muchos teléfonos comparten la misma), se averigua por la página de releases.
      */
     suspend fun checkForUpdate(): Release? = withContext(Dispatchers.IO) {
+        if (!supportsSelfUpdate) return@withContext null
         val latest = runCatching { parseRelease(getJson("$API/releases/latest") as JSONObject) }
             .recoverCatching { api -> latestFromWeb() ?: throw api }
             .getOrThrow()
@@ -84,17 +90,20 @@ class Updater(context: Context) {
 
     /** Las últimas versiones publicadas, la más nueva primero. */
     suspend fun releases(limit: Int = 15): List<Release> = withContext(Dispatchers.IO) {
+        if (!supportsSelfUpdate) return@withContext emptyList()
         val array = getJson("$API/releases?per_page=$limit") as JSONArray
         (0 until array.length()).mapNotNull { runCatching { parseRelease(array.getJSONObject(it)) }.getOrNull() }
     }
 
     /** La versión [versionCode], para mostrar sus novedades después de actualizar. */
     suspend fun release(versionCode: Int): Release? = withContext(Dispatchers.IO) {
+        if (!supportsSelfUpdate) return@withContext null
         runCatching { parseRelease(getJson("$API/releases/tags/v0.1.$versionCode") as JSONObject) }.getOrNull()
     }
 
     /** Descarga el APK de [release] a la caché de la app, informando el avance de 0 a 1. */
     suspend fun download(release: Release, onProgress: (Float) -> Unit): File = withContext(Dispatchers.IO) {
+        requireProductionUpdates()
         val dir = File(appContext.cacheDir, "updates").apply { mkdirs() }
         dir.listFiles()?.forEach { it.delete() }
         val target = File(dir, "stocktin-${release.versionCode}.apk")
@@ -131,16 +140,19 @@ class Updater(context: Context) {
     }
 
     /** La primera vez, Android tiene que dejar que Stocktin instale apps. */
-    fun canInstall(): Boolean = appContext.packageManager.canRequestPackageInstalls()
+    fun canInstall(): Boolean = supportsSelfUpdate && appContext.packageManager.canRequestPackageInstalls()
 
-    fun installPermissionIntent(): Intent =
-        Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${appContext.packageName}"))
+    fun installPermissionIntent(): Intent {
+        requireProductionUpdates()
+        return Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${appContext.packageName}"))
+    }
 
     /**
      * Le pasa el APK al instalador de Android: muestra "¿Actualizar Stocktin?" y, al confirmar, la
      * instala encima (misma firma, no se pierde nada) y la vuelve a abrir.
      */
     suspend fun install(apk: File) = withContext(Dispatchers.IO) {
+        requireProductionUpdates()
         val installer = appContext.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
             setAppPackageName(appContext.packageName)
@@ -165,7 +177,10 @@ class Updater(context: Context) {
     }
 
     /** Por si algo falla: la descarga en el navegador. */
-    fun browserIntent(release: Release): Intent = Intent(Intent.ACTION_VIEW, Uri.parse(release.apkUrl))
+    fun browserIntent(release: Release): Intent {
+        requireProductionUpdates()
+        return Intent(Intent.ACTION_VIEW, Uri.parse(release.apkUrl))
+    }
 
     private fun getJson(url: String): Any {
         val connection = (URL(url).openConnection() as HttpURLConnection).apply {

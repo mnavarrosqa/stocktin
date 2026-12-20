@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Stocktin QA</string>
+    <string name="watchlist_widget_name">Lista de cotizaciones · QA</string>
+    <string name="ticker_widget_name">Un símbolo · QA</string>
+    <string name="portfolio_widget_name">Tu cartera · QA</string>
+</resources>

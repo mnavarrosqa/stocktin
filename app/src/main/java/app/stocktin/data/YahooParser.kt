@@ -40,7 +40,7 @@ object YahooParser {
         val lowArr = series?.optJSONArray("low")
         val volumeArr = series?.optJSONArray("volume")
         fun at(array: JSONArray?, i: Int): Double? =
-            if (array == null || i >= array.length() || array.isNull(i)) null else array.optDouble(i).takeIf { !it.isNaN() }
+            if (array == null || i >= array.length() || array.isNull(i)) null else array.optDouble(i).takeIf { it.isFinite() }
         val timestamps = ArrayList<Long>()
         val prices = ArrayList<Double>()
         val opens = ArrayList<Double>()
@@ -50,7 +50,7 @@ object YahooParser {
         for (i in 0 until minOf(times.length(), closes.length())) {
             if (closes.isNull(i)) continue
             val price = closes.optDouble(i)
-            if (price.isNaN()) continue
+            if (!QuoteQuality.validPrice(price)) continue
             timestamps += times.getLong(i)
             prices += price
             // Si falta algún dato de la vela, se completa con el cierre.
@@ -87,15 +87,15 @@ object YahooParser {
 
     private fun quoteFrom(o: JSONObject): Quote? {
         val symbol = o.optStringOrNull("symbol") ?: return null
-        val price = o.optDoubleOrNull("regularMarketPrice") ?: return null
+        val price = o.optDoubleOrNull("regularMarketPrice")?.takeIf(QuoteQuality::validPrice) ?: return null
         val previous = o.optDoubleOrNull("regularMarketPreviousClose")
         val change = o.optDoubleOrNull("regularMarketChange") ?: previous?.let { price - it } ?: 0.0
         val changePercent = o.optDoubleOrNull("regularMarketChangePercent")
             ?: previous?.takeIf { it != 0.0 }?.let { change / it * 100 } ?: 0.0
         val state = o.optStringOrNull("marketState")
         val regularTime = o.optLong("regularMarketTime")
-        val pre = o.optDoubleOrNull("preMarketPrice")
-        val post = o.optDoubleOrNull("postMarketPrice")
+        val pre = o.optDoubleOrNull("preMarketPrice")?.takeIf(QuoteQuality::validPrice)
+        val post = o.optDoubleOrNull("postMarketPrice")?.takeIf(QuoteQuality::validPrice)
         val session = when {
             state == "PRE" && pre != null -> ExtSession.PRE
             state != "REGULAR" && post != null && o.optLong("postMarketTime") >= regularTime -> ExtSession.POST
@@ -150,9 +150,18 @@ object YahooParser {
      * Arma una cotización solo con el gráfico del día (pedido con pre y post), por si Yahoo no
      * responde la cotización completa.
      */
-    fun quoteFromChart(chart: Chart): Quote {
+    fun quoteFromChart(chart: Chart): Quote? {
         val meta = chart.meta
-        val price = meta.price ?: chart.prices.lastOrNull() ?: 0.0
+        val metaPrice = meta.price?.takeIf(QuoteQuality::validPrice)
+        val regularPoint = chart.prices.indices.lastOrNull { i ->
+            val t = chart.timestamps.getOrNull(i) ?: return@lastOrNull false
+            val inRegular = chart.aroundTheClock || meta.regularStart == null || meta.regularEnd == null ||
+                t in meta.regularStart until meta.regularEnd
+            inRegular && QuoteQuality.validPrice(chart.prices[i])
+        }
+        // Nunca inventar cero ni tomar un precio pre/post como precio regular si hay horarios.
+        val price = metaPrice ?: regularPoint?.let { chart.prices[it] } ?: return null
+        val time = if (metaPrice != null) meta.time else regularPoint?.let { chart.timestamps[it] } ?: 0L
         val previous = meta.previousClose
         val change = previous?.let { price - it } ?: 0.0
         val start = meta.regularStart
@@ -164,7 +173,7 @@ object YahooParser {
             lastTime < start -> ExtSession.PRE
             else -> null
         }
-        val extPrice = session?.let { chart.prices.last() }
+        val extPrice = session?.let { chart.prices.lastOrNull()?.takeIf(QuoteQuality::validPrice) }
         return Quote(
             symbol = meta.symbol,
             name = meta.name ?: meta.symbol,
@@ -190,7 +199,7 @@ object YahooParser {
             yearLow = meta.yearLow,
             exchange = meta.exchange,
             quoteType = meta.quoteType,
-            time = meta.time,
+            time = time,
         )
     }
 
@@ -262,6 +271,6 @@ object YahooParser {
         // Con formatted=true Yahoo manda {"raw": 1.0, "fmt": "1.00"}.
         val value = opt(key)
         val number = if (value is JSONObject) value.optDouble("raw") else optDouble(key)
-        return number.takeUnless { it.isNaN() }
+        return number.takeIf { it.isFinite() }
     }
 }

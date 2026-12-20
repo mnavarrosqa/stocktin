@@ -24,6 +24,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Refresh
@@ -66,6 +67,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -74,6 +76,8 @@ import androidx.fragment.app.FragmentActivity
 import app.stocktin.alerts.AlertNotifier
 import app.stocktin.security.AppLock
 import app.stocktin.data.Alert
+import app.stocktin.data.Backup
+import app.stocktin.data.PortfolioLedger
 import app.stocktin.data.Format
 import app.stocktin.data.Quote
 import app.stocktin.update.Release
@@ -111,23 +115,33 @@ fun SettingsScreen(viewModel: MainViewModel, onUpdate: () -> Unit, bottomPadding
     val alerts by viewModel.alerts.collectAsState()
     val agendaNotifications by viewModel.agendaNotifications.collectAsState()
     val appLock by viewModel.appLock.collectAsState()
+    val preview by viewModel.backupPreview.collectAsState()
+    val backupPrefix = if (viewModel.isQa) "stocktin-qa" else "stocktin"
+    val backupBusy by viewModel.backupBusy.collectAsState()
+    val hasRecovery by viewModel.hasRecovery.collectAsState()
+    val dataReadError by viewModel.dataReadError.collectAsState()
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
-        uri?.let(viewModel::exportBackup)
+        uri?.let { viewModel.exportBackup(it) }
     }
-    var pendingImport by remember { mutableStateOf<android.net.Uri?>(null) }
-    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> pendingImport = uri }
-    pendingImport?.let { uri ->
+    val recoveryLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        uri?.let { viewModel.exportBackup(it, recovery = true) }
+    }
+    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let(viewModel::prepareBackup)
+    }
+    preview?.let { data ->
+        val inconsistent = remember(data) { PortfolioLedger.inconsistentSymbols(data) }
         AlertDialog(
-            onDismissRequest = { pendingImport = null },
+            onDismissRequest = viewModel::cancelBackup,
             title = { Text("¿Recuperar la copia?") },
-            text = { Text("Se reemplazan tus listas, tu cartera, tus alertas y tus notas por las de la copia.") },
-            confirmButton = {
-                TextButton(onClick = {
-                    viewModel.importBackup(uri)
-                    pendingImport = null
-                }) { Text("Recuperar") }
+            text = {
+                Text("La copia contiene ${Backup.summary(data)}. Se reemplazan ${if (viewModel.isQa) "solo los datos de Stocktin QA" else "todos tus datos"}; las secciones vacías también. Se guarda una copia anterior si tus datos actuales son legibles." +
+                    if (inconsistent.isNotEmpty()) "\n\nHay posiciones anteriores con discrepancias (${inconsistent.size}). Se conservarán sin recalcular; revisá sus operaciones." else "")
             },
-            dismissButton = { TextButton(onClick = { pendingImport = null }) { Text("Cancelar") } },
+            confirmButton = {
+                TextButton(onClick = viewModel::confirmBackup, enabled = !backupBusy) { Text("Recuperar") }
+            },
+            dismissButton = { TextButton(onClick = viewModel::cancelBackup, enabled = !backupBusy) { Text("Cancelar") } },
         )
     }
     val quotes by viewModel.quotes.collectAsState()
@@ -135,7 +149,7 @@ fun SettingsScreen(viewModel: MainViewModel, onUpdate: () -> Unit, bottomPadding
 
     Scaffold(
         modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
-        topBar = { LargeTopAppBar(title = { Text("Ajustes", fontWeight = FontWeight.Bold) }, scrollBehavior = scroll) },
+        topBar = { LargeTopAppBar(title = { Text("Ajustes", fontWeight = FontWeight.Bold) }, scrollBehavior = scroll, actions = { androidx.compose.material3.IconButton(onClick = { viewModel.open(Screen.Search) }) { androidx.compose.material3.Icon(Icons.Filled.Search, "Buscar") } }) },
     ) { padding ->
         Column(
             Modifier
@@ -147,6 +161,7 @@ fun SettingsScreen(viewModel: MainViewModel, onUpdate: () -> Unit, bottomPadding
         ) {
             VersionCard(
                 installed = viewModel.installedVersion,
+                qa = viewModel.isQa,
                 update = update,
                 checking = checking,
                 lastCheck = lastCheck,
@@ -220,7 +235,7 @@ fun SettingsScreen(viewModel: MainViewModel, onUpdate: () -> Unit, bottomPadding
                     Column(Modifier.weight(1f)) {
                         Text("Cotizaciones", style = MaterialTheme.typography.bodyLarge)
                         Text(
-                            if (lastRefresh == 0L) "Todavía sin datos" else "Actualizadas ${Format.time(lastRefresh)} · Yahoo Finance",
+                            if (lastRefresh == 0L) "Todavía sin datos" else "Última consulta completa: ${Format.time(lastRefresh)} · Yahoo Finance",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -299,12 +314,22 @@ fun SettingsScreen(viewModel: MainViewModel, onUpdate: () -> Unit, bottomPadding
             }
 
             Section("Tus datos") {
-                LinkRow(Icons.Filled.Share, "Guardar una copia", "Listas, cartera, alertas y notas, en un archivo") {
-                    exportLauncher.launch("stocktin-copia-${java.time.LocalDate.now()}.json")
+                dataReadError?.let {
+                    Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(16.dp))
+                }
+                if (backupBusy) Text("Procesando copia…", modifier = Modifier.padding(16.dp), style = MaterialTheme.typography.bodySmall)
+                LinkRow(Icons.Filled.Share, "Guardar una copia", "Listas, cartera, operaciones, historial, alertas y notas") {
+                    exportLauncher.launch("$backupPrefix-copia-${java.time.LocalDate.now()}.json")
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                 LinkRow(Icons.Filled.Refresh, "Recuperar una copia", "Por ejemplo, al cambiar de teléfono") {
-                    importLauncher.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
+                    if (!backupBusy) importLauncher.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
+                }
+                if (hasRecovery) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    LinkRow(Icons.Filled.Share, "Guardar la copia anterior", "Datos previos a la última recuperación") {
+                        recoveryLauncher.launch("$backupPrefix-antes-de-recuperar.json")
+                    }
                 }
                 Text(
                     "Todo lo que cargás queda solo en este teléfono. Guardá una copia de vez en cuando (en Drive o mandándotela) para no perderlo.",
@@ -315,17 +340,23 @@ fun SettingsScreen(viewModel: MainViewModel, onUpdate: () -> Unit, bottomPadding
             }
 
             Section("Acerca de") {
-                LinkRow(Icons.Filled.Share, "Compartir Stocktin", "Mandale el link de descarga a quien quieras") {
-                    runCatching { context.startActivity(Updater.shareIntent()) }
+                if (viewModel.isQa) {
+                    LinkRow(Icons.Filled.Info, "Descargar builds QA", "GitHub Actions · APK de prueba") {
+                        runCatching { uri.openUri("${Updater.REPO_PAGE}/actions") }
+                    }
+                } else {
+                    LinkRow(Icons.Filled.Share, "Compartir Stocktin", "Mandale el link de descarga a quien quieras") {
+                        runCatching { context.startActivity(Updater.shareIntent()) }
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    LinkRow(Icons.Filled.Star, "Historial de versiones", "Qué trajo cada versión") { history = true }
                 }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                LinkRow(Icons.Filled.Star, "Historial de versiones", "Qué trajo cada versión") { history = true }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                 LinkRow(Icons.Filled.Info, "Código en GitHub", "github.com/mnavarrosqa/stocktin") {
                     runCatching { uri.openUri(Updater.REPO_PAGE) }
                 }
                 Text(
-                    "Cotizaciones de Yahoo Finance; algunas bolsas tienen demora. Stocktin no es asesoramiento financiero.",
+                    "Cotizaciones de Yahoo Finance; algunas bolsas tienen demora. Stocktin no es asesoramiento financiero. Los logos se usan para identificar activos y pertenecen a sus respectivos titulares. Stocktin no está afiliada a esas marcas.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(16.dp),
@@ -386,6 +417,7 @@ private fun AlertsSection(
 @Composable
 private fun VersionCard(
     installed: String,
+    qa: Boolean,
     update: UpdateState?,
     checking: Boolean,
     lastCheck: Long,
@@ -407,7 +439,7 @@ private fun VersionCard(
                 Image(painterResource(R.drawable.ic_logo), contentDescription = null, modifier = Modifier.size(52.dp))
                 Spacer(Modifier.size(14.dp))
                 Column(Modifier.weight(1f)) {
-                    Text("Stocktin", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Text(stringResource(R.string.app_name), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                     Text(
                         when (update) {
                             null -> "Versión $installed" + if (lastCheck > 0) " · al día (${Format.time(lastCheck)})" else ""
@@ -416,6 +448,13 @@ private fun VersionCard(
                         style = MaterialTheme.typography.bodyMedium,
                     )
                 }
+            }
+            if (qa) {
+                Text(
+                    "Versión de prueba · datos separados. Instalá los nuevos APK QA desde GitHub Actions. No se buscan actualizaciones oficiales.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                return@Column
             }
             if (update != null) {
                 if (update.release.notes.isNotEmpty()) {

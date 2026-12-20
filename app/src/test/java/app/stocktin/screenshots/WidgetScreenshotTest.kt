@@ -45,7 +45,7 @@ class WidgetScreenshotTest {
         val s = URLEncoder.encode(symbol, "UTF-8")
         val q = YahooParser.parseQuotes(FakeYahoo.respond("https://q/v7/finance/quote?symbols=$s&formatted=false")).first()
         val chart = YahooParser.parseChart(FakeYahoo.respond("https://q/v8/finance/chart/$s?range=1d&interval=5m"))
-        return q.copy(spark = YahooParser.regularSession(chart))
+        return q.copy(spark = YahooParser.regularSession(chart), receivedAt = System.currentTimeMillis())
     }
 
     private val rows by lazy { symbols.map { it to quote(it) } }
@@ -172,6 +172,27 @@ class WidgetScreenshotTest {
     @Test fun portfolioDark() = render("18_cartera_4x2_oscuro", 300.dp, 200.dp) { PortfolioWidgetOf(theme = WidgetTheme.DARK) }
 
     @Test fun portfolioHidden() = render("16_cartera_oculta", 250.dp, 120.dp) { PortfolioWidgetOf(hidden = true) }
+
+    @Test fun tickerCached() = render("19_simbolo_cache", 160.dp, 180.dp) {
+        TickerWidget().Content("AAPL", quote("AAPL").copy(refreshFailed = true), WidgetPalette.of(WidgetTheme.LIGHT), pill = true, showValue = false)
+    }
+
+    @Test fun breadthExcludesCache() {
+        val current = quote("AAPL").copy(change = -1.0, changePercent = -1.0)
+        val cached = quote("NVDA").copy(change = 2.0, changePercent = 2.0, refreshFailed = true)
+        org.junit.Assert.assertEquals(0 to 1, WatchlistWidget.breadth(listOf(current, cached)))
+    }
+
+    @Test fun mosaicQuoteQuality() = render("20_mosaico_estado", 340.dp, 290.dp) {
+        WatchlistWidget(scrollable = false).Content(
+            title = "Mi lista",
+            status = "1 sin cotización · 1 en caché",
+            market = null,
+            rows = listOf("AAPL" to quote("AAPL"), "NVDA" to quote("NVDA").copy(refreshFailed = true), "TSLA" to null),
+            layout = WidgetLayout.MOSAIC,
+            options = WatchlistWidget.RowOptions(WidgetPalette.of(WidgetTheme.DARK), true, true, true, true, false),
+        )
+    }
 
     @Test fun ticker2x2Dark() = render("13_simbolo_2x2_oscuro", 160.dp, 180.dp) { TickerWidgetOf("NVDA", WidgetTheme.DARK) }
 }
