@@ -5,6 +5,8 @@ import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithText
@@ -318,8 +320,13 @@ class ScreenshotTest {
         assertBar()
         compose.onNodeWithContentDescription("Nueva alerta de precio", useUnmergedTree = true).assertIsDisplayed()
         compose.onNodeWithContentDescription("En tus listas", useUnmergedTree = true).assertIsDisplayed()
-        compose.onNodeWithTag("asset-logo-NVDA", useUnmergedTree = true).assertIsDisplayed()
         shot("22_plegado_detalle")
+        // La lista queda compuesta detrás del detalle durante la navegación.
+        // Comprobar el logo de la cabecera, no el de la fila de origen.
+        compose.onNode(
+            hasTestTag("asset-logo-NVDA") and hasAnyAncestor(hasTestTag("detail-quote-header")),
+            useUnmergedTree = true,
+        ).assertIsDisplayed()
         compose.onNodeWithTag("tab-MARKETS").performClick()
         settle()
         assertBar()
