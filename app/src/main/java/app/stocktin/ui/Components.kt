@@ -146,6 +146,7 @@ fun QuoteRow(
     // En paneles angostos (la mitad de un foldable) se saca el minigráfico para que entre el nombre.
     BoxWithConstraints {
         val compact = maxWidth < 330.dp
+        val maxPriceWidth = maxWidth * 0.44f
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -223,7 +224,7 @@ fun QuoteRow(
                 Spacer(Modifier.width(10.dp))
             }
             Column(horizontalAlignment = Alignment.End) {
-                FlashingPrice(symbol, quote.price, priceWidth.coerceAtMost(maxWidth * 0.44f), quote.currency)
+                FlashingPrice(symbol, quote.price, priceWidth.coerceAtMost(maxPriceWidth), quote.currency)
                 ChangePill(quote, showValue, onToggleValue)
                 val ext = quote.extChangePercent
                 if (quote.extSession != null && ext != null) {
