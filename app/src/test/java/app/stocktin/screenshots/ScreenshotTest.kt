@@ -380,6 +380,46 @@ class ScreenshotTest {
     }
 
     @Test
+    @Config(qualifiers = COVER)
+    fun foldedCoverElasticTransition() {
+        launch()
+        val indicator = compose.onNodeWithTag("floating-tab-indicator", useUnmergedTree = true)
+        val lists = compose.onNodeWithTag("tab-LISTS")
+        val markets = compose.onNodeWithTag("tab-MARKETS")
+        val original = indicator.fetchSemanticsNode().boundsInRoot
+        shot("25_elastica_inicio")
+        compose.mainClock.autoAdvance = false
+        try {
+            markets.performClick()
+            compose.mainClock.advanceTimeBy(112)
+            val moving = indicator.fetchSemanticsNode().boundsInRoot
+            org.junit.Assert.assertTrue("Debe estirarse durante la transición", moving.width > original.width + 1f)
+            org.junit.Assert.assertTrue("Debe avanzar hacia Mercados", moving.center.x > original.center.x)
+            shot("26_elastica_estiramiento")
+
+            // Una pulsación durante el movimiento retargetea la misma pastilla.
+            compose.onNodeWithTag("tab-SETTINGS").performClick()
+            compose.mainClock.advanceTimeBy(48)
+            lists.performClick()
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+        settle()
+        lists.assertIsSelected()
+        val returned = indicator.fetchSemanticsNode().boundsInRoot
+        org.junit.Assert.assertEquals(original.width, returned.width, 2f)
+        org.junit.Assert.assertEquals(original.center.x, returned.center.x, 2f)
+        markets.performClick()
+        settle()
+        markets.assertIsSelected()
+        val target = markets.fetchSemanticsNode().boundsInRoot
+        val arrived = indicator.fetchSemanticsNode().boundsInRoot
+        org.junit.Assert.assertEquals(target.width, arrived.width, 2f)
+        org.junit.Assert.assertEquals(target.center.x, arrived.center.x, 2f)
+        shot("27_elastica_destino")
+    }
+
+    @Test
     @Config(qualifiers = UNFOLDED)
     fun unfolded() {
         launch()
