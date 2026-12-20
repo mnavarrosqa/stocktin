@@ -71,6 +71,8 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.stocktin.R
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.haze
 
 class MainActivity : FragmentActivity() {
 
@@ -261,25 +263,31 @@ private fun TabContent(viewModel: MainViewModel, tab: Tab, selectedSymbol: Strin
     }
 }
 
-/** Teléfono, incluida la pantalla exterior: barra anclada que nunca tapa el contenido. */
+/** Teléfono, incluida la pantalla exterior: cápsula flotante con fondo desenfocado. */
 @Composable
 private fun PhoneLayout(viewModel: MainViewModel, tab: Tab, top: Screen?, onUpdate: () -> Unit) {
     val update by viewModel.update.collectAsState()
     // El detalle mantiene los cuatro destinos. La búsqueda usa el espacio completo para el teclado.
     val showBar = top != Screen.Search
-    val bottomInsets = WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)
-    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
+    val hazeState = remember { HazeState() }
+    val bottomPadding = if (showBar) FloatingNavClearance else 0.dp
+    // Consumir el inset una sola vez, antes de ubicar contenido y cápsula.
+    Box(
+        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)
+            .then(if (showBar) Modifier.navigationBarsPadding() else Modifier),
+    ) {
         Box(
-            Modifier.weight(1f).fillMaxWidth()
-                .then(if (showBar) Modifier.consumeWindowInsets(bottomInsets) else Modifier),
+            Modifier.fillMaxSize().then(if (showBar) Modifier.haze(hazeState) else Modifier),
         ) {
-            TabContent(viewModel, tab, selectedSymbol = null, bottomPadding = 0.dp, onUpdate = onUpdate)
-            PhoneOverlay(viewModel, top)
+            TabContent(viewModel, tab, selectedSymbol = null, bottomPadding = bottomPadding, onUpdate = onUpdate)
+            PhoneOverlay(viewModel, top, bottomPadding)
         }
         if (showBar) {
-            MainTabBar(
+            FloatingTabBar(
                 current = tab,
                 onSelect = viewModel::selectTab,
+                hazeState = hazeState,
+                modifier = Modifier.align(Alignment.BottomCenter),
                 badge = if (update != null) Tab.SETTINGS else null,
             )
         }
@@ -288,7 +296,7 @@ private fun PhoneLayout(viewModel: MainViewModel, tab: Tab, top: Screen?, onUpda
 
 /** Mantiene el detalle o la búsqueda durante la transición de salida. */
 @Composable
-private fun PhoneOverlay(viewModel: MainViewModel, top: Screen?) {
+private fun PhoneOverlay(viewModel: MainViewModel, top: Screen?, bottomPadding: Dp) {
     var shown by remember { mutableStateOf(top) }
     if (top != null) shown = top
     AnimatedVisibility(
@@ -298,7 +306,7 @@ private fun PhoneOverlay(viewModel: MainViewModel, top: Screen?) {
     ) {
         when (val screen = shown) {
             Screen.Search -> SearchScreen(viewModel)
-            is Screen.Detail -> DetailScreen(viewModel, screen.symbol)
+            is Screen.Detail -> DetailScreen(viewModel, screen.symbol, bottomPadding = bottomPadding)
             null -> Unit
         }
     }

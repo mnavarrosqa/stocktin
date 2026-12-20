@@ -99,7 +99,7 @@ import java.util.Locale
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun DetailScreen(viewModel: MainViewModel, symbol: String, inPane: Boolean = false) {
+fun DetailScreen(viewModel: MainViewModel, symbol: String, inPane: Boolean = false, bottomPadding: Dp = 0.dp) {
     val quotes by viewModel.quotes.collectAsState()
     val chartState by viewModel.chart.collectAsState()
     val lists by viewModel.lists.collectAsState()
@@ -307,6 +307,7 @@ fun DetailScreen(viewModel: MainViewModel, symbol: String, inPane: Boolean = fal
                     NotesBlock(notes[symbol]) { noteEditor = true }
                     AlertsBlock(alerts, quote, onNew = { alertSheet = true }, onRemove = viewModel::removeAlert)
                     News(viewModel, symbol)
+                    Spacer(Modifier.height(bottomPadding + 24.dp))
                 }
             }
         } else {
@@ -324,7 +325,7 @@ fun DetailScreen(viewModel: MainViewModel, symbol: String, inPane: Boolean = fal
                 NotesBlock(notes[symbol]) { noteEditor = true }
                 AlertsBlock(alerts, quote, onNew = { alertSheet = true }, onRemove = viewModel::removeAlert)
                 News(viewModel, symbol)
-                Spacer(Modifier.height(24.dp))
+                Spacer(Modifier.height(bottomPadding + 24.dp))
             }
         }
     }

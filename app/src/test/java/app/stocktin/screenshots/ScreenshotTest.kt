@@ -294,6 +294,7 @@ class ScreenshotTest {
     fun foldedCoverNavigation() {
         launch()
         fun assertBar() {
+            compose.onNodeWithTag("floating-tab-bar", useUnmergedTree = true).assertIsDisplayed()
             listOf("LISTS", "MARKETS", "PORTFOLIO", "SETTINGS").forEach { tab ->
                 compose.onNodeWithTag("tab-$tab").assertIsDisplayed()
                 compose.onNodeWithTag("nav-icon-$tab", useUnmergedTree = true).assertIsDisplayed()
@@ -342,12 +343,20 @@ class ScreenshotTest {
         settle()
         assertBar()
         compose.onNodeWithContentDescription("Buscar", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithContentDescription("Buscar").performClick()
+        settle()
+        compose.onNodeWithTag("floating-tab-bar", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithContentDescription("Volver").performClick()
+        settle()
+        assertBar()
+        compose.onNodeWithTag("tab-SETTINGS").assertIsSelected()
     }
 
     @Test
     @Config(qualifiers = "w320dp-h700dp-night-xxhdpi")
     fun foldedCoverDark() {
         launch()
+        compose.onNodeWithTag("floating-tab-bar", useUnmergedTree = true).assertIsDisplayed()
         compose.onNodeWithTag("nav-icon-LISTS", useUnmergedTree = true).assertIsDisplayed()
         compose.onNodeWithTag("nav-icon-SETTINGS", useUnmergedTree = true).assertIsDisplayed()
         compose.onNodeWithContentDescription("Buscar", useUnmergedTree = true).assertIsDisplayed()
