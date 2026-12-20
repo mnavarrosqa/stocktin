@@ -10,9 +10,11 @@ No consulta ni instala releases oficiales. Las cotizaciones pueden seguir usando
 2. Abrí el APK en Android. Si lo pide, permití la instalación desde esa fuente.
 3. Abrí **Stocktin QA** (icono violeta). En Ajustes debe figurar una versión terminada en `-qa`.
    La app oficial y sus datos deben permanecer intactos.
-4. Antes de instalar otro build QA, exportá una copia desde QA. Si Android rechaza la
-   actualización por una firma distinta, desinstalá **solo QA**, instalá la nueva versión
-   e importá esa copia. Sin una clave QA fija, GitHub Actions usa la clave debug de cada runner.
+4. Para pasar desde las antiguas compilaciones debug a la firma permanente, exportá primero
+   una copia de QA. Desinstalá **solo Stocktin QA**, instalá el primer APK con firma permanente
+   e importá esa copia. En adelante, instalá los APK posteriores sobre QA sin desinstalar.
+   No desinstales Stocktin oficial. Si Android rechaza en adelante una actualización,
+   compará el certificado y la versión; no borres datos para resolver el error.
 
 ## Smoke y regresión de integridad
 Usá solo **Stocktin QA**. No hace falta una cartera real.
@@ -37,7 +39,15 @@ in situ de la aplicación de producción.
 
 ## Desarrollo y firma
 `./gradlew testQaUnitTest assembleQa` genera el APK de pruebas.
-Para actualizar QA conservando sus datos entre builds, configurar un PKCS12 **distinto**
-de producción en los secrets `STOCKTIN_QA_KEYSTORE_BASE64` y
-`STOCKTIN_QA_KEYSTORE_PASSWORD` (alias `stocktin-qa`). Nunca reutilizar la clave oficial.
-Las compilaciones de pull requests usan debug y no reciben secrets de QA ni producción.
+Para provisionar una sola vez un PKCS12 independiente de producción, ejecutá
+`bash scripts/setup-qa-signing.sh` en un equipo propio con GitHub CLI autenticado como
+administrador de este repo, JDK 17 y OpenSSL. El script conserva una copia local privada,
+carga los secrets `STOCKTIN_QA_KEYSTORE_BASE64` y `STOCKTIN_QA_KEYSTORE_PASSWORD` y fija
+la huella pública en la variable `STOCKTIN_QA_CERT_SHA256`. No imprime contraseñas ni
+reemplaza una configuración previa. Guardá ambos archivos de la copia local cifrados fuera del repo.
+
+Los pushes a ramas de prueba y ejecuciones manuales pueden distribuir QA solo si el certificado
+coincide con esa huella. El ZIP incluye `CERT_SHA256.txt` y `SHA256SUMS.txt`. Si faltan todos
+los datos de firma, CI prueba con debug sin distribuir; una configuración parcial o una huella
+diferente abortan la entrega. Los pull requests usan debug sin recibir secrets ni publicar APKs.
+Nunca reutilizar la firma oficial.

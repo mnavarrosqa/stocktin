@@ -167,5 +167,5 @@ Los tests de cartera y backup también verifican saldo inicial, ventas por fecha
 ## Stocktin QA
 
 La variante `qa` se instala en paralelo a la oficial y no usa el actualizador de producción.
-Los builds fuera de un push a `main` generan un artifact `stocktin-qa-apk` en GitHub Actions.
+Los pushes a ramas de prueba y builds manuales distribuyen `stocktin-qa-apk` únicamente con la firma QA permanente verificada. Los PR usan firma debug solo para CI sin distribuir APKs.
 Ver [instalación y casos de prueba](docs/qa/README.md).
