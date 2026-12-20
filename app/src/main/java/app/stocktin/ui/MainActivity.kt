@@ -274,19 +274,7 @@ private fun PhoneLayout(viewModel: MainViewModel, tab: Tab, top: Screen?, onUpda
                 .then(if (showBar) Modifier.consumeWindowInsets(bottomInsets) else Modifier),
         ) {
             TabContent(viewModel, tab, selectedSymbol = null, bottomPadding = 0.dp, onUpdate = onUpdate)
-            var shown by remember { mutableStateOf(top) }
-            if (top != null) shown = top
-            AnimatedVisibility(
-                visible = top != null,
-                enter = slideInHorizontally { it / 3 } + fadeIn(),
-                exit = slideOutHorizontally { it / 3 } + fadeOut(),
-            ) {
-                when (val screen = shown) {
-                    Screen.Search -> SearchScreen(viewModel)
-                    is Screen.Detail -> DetailScreen(viewModel, screen.symbol)
-                    null -> Unit
-                }
-            }
+            PhoneOverlay(viewModel, top)
         }
         if (showBar) {
             MainTabBar(
@@ -294,6 +282,24 @@ private fun PhoneLayout(viewModel: MainViewModel, tab: Tab, top: Screen?, onUpda
                 onSelect = viewModel::selectTab,
                 badge = if (update != null) Tab.SETTINGS else null,
             )
+        }
+    }
+}
+
+/** Mantiene el detalle o la búsqueda durante la transición de salida. */
+@Composable
+private fun PhoneOverlay(viewModel: MainViewModel, top: Screen?) {
+    var shown by remember { mutableStateOf(top) }
+    if (top != null) shown = top
+    AnimatedVisibility(
+        visible = top != null,
+        enter = slideInHorizontally { it / 3 } + fadeIn(),
+        exit = slideOutHorizontally { it / 3 } + fadeOut(),
+    ) {
+        when (val screen = shown) {
+            Screen.Search -> SearchScreen(viewModel)
+            is Screen.Detail -> DetailScreen(viewModel, screen.symbol)
+            null -> Unit
         }
     }
 }
