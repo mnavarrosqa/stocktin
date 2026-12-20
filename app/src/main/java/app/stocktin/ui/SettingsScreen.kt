@@ -39,7 +39,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.LargeTopAppBar
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -109,7 +109,7 @@ fun SettingsScreen(viewModel: MainViewModel, onUpdate: () -> Unit, bottomPadding
     val refreshing by viewModel.refreshing.collectAsState()
     val themeMode by viewModel.themeMode.collectAsState()
     val dynamicColor by viewModel.dynamicColor.collectAsState()
-    val scroll = TopAppBarDefaults.pinnedScrollBehavior()
+    val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val uri = LocalUriHandler.current
     var history by remember { mutableStateOf(false) }
     val alerts by viewModel.alerts.collectAsState()
@@ -149,7 +149,7 @@ fun SettingsScreen(viewModel: MainViewModel, onUpdate: () -> Unit, bottomPadding
 
     Scaffold(
         modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
-        topBar = { TopAppBar(title = { Text("Ajustes", fontWeight = FontWeight.Bold) }, scrollBehavior = scroll, actions = { ToolbarAction(Icons.Filled.Search, "Buscar", onClick = { viewModel.open(Screen.Search) }) }) },
+        topBar = { LargeTopAppBar(title = { Text("Ajustes", fontWeight = FontWeight.Bold) }, scrollBehavior = scroll, actions = { androidx.compose.material3.IconButton(onClick = { viewModel.open(Screen.Search) }) { androidx.compose.material3.Icon(Icons.Filled.Search, "Buscar") } }) },
     ) { padding ->
         Column(
             Modifier

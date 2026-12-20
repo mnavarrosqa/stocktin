@@ -139,28 +139,33 @@ fun DetailScreen(viewModel: MainViewModel, symbol: String, inPane: Boolean = fal
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = background),
                 windowInsets = if (inPane) WindowInsets(0) else TopAppBarDefaults.windowInsets,
                 navigationIcon = {
-                    ToolbarAction(
-                        if (inPane) Icons.Filled.Close else Icons.AutoMirrored.Filled.ArrowBack,
-                        if (inPane) "Cerrar" else "Volver",
-                        onClick = { viewModel.back() },
-                    )
+                    IconButton(onClick = { viewModel.back() }) {
+                        Icon(if (inPane) Icons.Filled.Close else Icons.AutoMirrored.Filled.ArrowBack, if (inPane) "Cerrar" else "Volver")
+                    }
                 },
                 title = { Text(symbol, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 actions = {
-                    ToolbarAction(
-                        Icons.Filled.Notifications,
-                        "Nueva alerta de precio",
-                        onClick = { alertSheet = true },
-                        enabled = quote != null && QuoteQuality.valid(quote),
-                        badge = alerts.size,
-                    )
+                    if (quote != null) {
+                        IconButton(onClick = { alertSheet = true }) {
+                            BadgedBox(badge = { if (alerts.isNotEmpty()) Badge { Text("${alerts.size}") } }) {
+                                Icon(Icons.Filled.Notifications, "Nueva alerta de precio")
+                            }
+                        }
+                    }
                     Box {
-                        ToolbarAction(
-                            if (inAnyList) Icons.Filled.Check else Icons.Filled.Add,
-                            if (inAnyList) "En tus listas" else "Agregar a listas",
-                            onClick = { listMenu = true },
-                            selected = inAnyList,
-                        )
+                        if (inPane || androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 360) {
+                            IconButton(onClick = { listMenu = true }) {
+                                Icon(if (inAnyList) Icons.Filled.Check else Icons.Filled.Add,
+                                    if (inAnyList) "En tus listas" else "Agregar a listas",
+                                    tint = MaterialTheme.colorScheme.primary)
+                            }
+                        } else {
+                            FilledTonalButton(onClick = { listMenu = true }, modifier = Modifier.padding(end = 8.dp)) {
+                                Icon(if (inAnyList) Icons.Filled.Check else Icons.Filled.Add, null)
+                                Spacer(Modifier.width(6.dp))
+                                Text(if (inAnyList) "En tus listas" else "Agregar")
+                            }
+                        }
                         DropdownMenu(expanded = listMenu, onDismissRequest = { listMenu = false }) {
                             lists.forEach { list ->
                                 DropdownMenuItem(
@@ -354,13 +359,18 @@ private fun Header(
         border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(quote.name, style = MaterialTheme.typography.titleMedium, color = neutral, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(
-                listOfNotNull(quote.currency, selected?.let { timestamps.getOrNull(it) }?.let { pointTime(it, range) }
-                    ?: if (range == ChartRange.DAY) status else range.label).joinToString(" · "),
-                style = MaterialTheme.typography.labelMedium,
-                color = neutral,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                AssetIcon(quote.symbol, size = 38.dp)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(quote.name, style = MaterialTheme.typography.titleMedium, color = neutral, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        listOfNotNull(quote.currency, selected?.let { timestamps.getOrNull(it) }?.let { pointTime(it, range) }
+                            ?: if (range == ChartRange.DAY) status else range.label).joinToString(" · "),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = neutral,
+                    )
+                }
+            }
             Text(
                 Format.price(shownPrice, quote.currency),
                 style = MaterialTheme.typography.headlineLarge.tabular(),

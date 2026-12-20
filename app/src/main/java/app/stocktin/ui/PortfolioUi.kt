@@ -337,8 +337,8 @@ fun PortfolioScreen(viewModel: MainViewModel, selectedSymbol: String?, bottomPad
             TopAppBar(
                 title = { Text("Cartera", fontWeight = FontWeight.Bold) },
                 actions = {
-                    ToolbarAction(Icons.Filled.Search, "Buscar", onClick = { viewModel.open(Screen.Search) })
-                    ToolbarAction(Icons.Filled.Refresh, "Actualizar", onClick = { viewModel.refresh() }, enabled = !refreshing)
+                    IconButton(onClick = { viewModel.open(Screen.Search) }) { Icon(Icons.Filled.Search, "Buscar") }
+                    IconButton(onClick = { viewModel.refresh() }, enabled = !refreshing) { Icon(Icons.Filled.Refresh, "Actualizar") }
                 },
             )
         },
@@ -379,7 +379,8 @@ fun PortfolioScreen(viewModel: MainViewModel, selectedSymbol: String?, bottomPad
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 3.dp),
                         ) {
-                            Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                AssetIcon(holding.symbol, size = 30.dp)
                                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                     Text(holding.symbol, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text(shownShares(holding.shares) + " unidades" + if (stale) " · Caché" else "",

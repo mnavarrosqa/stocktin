@@ -50,7 +50,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -65,7 +64,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.testTag
@@ -153,33 +151,6 @@ fun MainTabBar(
     }
 }
 
-/** Acciones de la barra superior: iconos de contraste alto y blancos táctiles de 48 dp.
- * No desaparecen al cargar los datos; se deshabilitan si todavía no se pueden ejecutar. */
-@Composable
-fun ToolbarAction(
-    icon: ImageVector,
-    label: String,
-    onClick: () -> Unit,
-    enabled: Boolean = true,
-    selected: Boolean = false,
-    badge: Int = 0,
-) {
-    val colors = MaterialTheme.colorScheme
-    IconButton(
-        onClick = onClick,
-        enabled = enabled,
-        modifier = Modifier.size(48.dp).testTag("action-" + label),
-        colors = IconButtonDefaults.iconButtonColors(
-            contentColor = if (selected) colors.primary else colors.onSurface,
-            disabledContentColor = colors.onSurfaceVariant,
-        ),
-    ) {
-        BadgedBox(badge = { if (badge > 0) Badge { Text(badge.toString()) } }) {
-            Icon(icon, contentDescription = label, modifier = Modifier.size(24.dp))
-        }
-    }
-}
-
 /** Fila de una lista: símbolo y nombre, minigráfico, precio y cambio. */
 @Composable
 fun QuoteRow(
@@ -212,8 +183,8 @@ fun QuoteRow(
     val elevation by animateDpAsState(if (dragging) 8.dp else 0.dp, label = "rowElevation")
     // En paneles angostos (la mitad de un foldable) se saca el minigráfico para que entre el nombre.
     BoxWithConstraints {
-        val compact = maxWidth < 330.dp
-        val maxPriceWidth = maxWidth * 0.44f
+        val compact = maxWidth < 371.dp
+        val maxPriceWidth = maxWidth * 0.43f
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -227,9 +198,11 @@ fun QuoteRow(
                 .padding(horizontal = 12.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(Modifier.weight(if (compact) 1f else 1.4f)) {
+            AssetIcon(symbol, size = if (compact) 28.dp else 32.dp)
+            Spacer(Modifier.width(8.dp))
+            Column(Modifier.weight(if (compact) 1f else 1.65f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(symbol, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(symbol, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                     if (gainPercent != null && !editing) {
                         // En cartera: la billetera acá y, abajo, cuánto ganás desde que compraste.
                         Spacer(Modifier.width(6.dp))

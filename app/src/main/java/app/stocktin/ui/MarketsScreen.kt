@@ -133,8 +133,12 @@ fun MarketsScreen(viewModel: MainViewModel, selectedSymbol: String?, bottomPaddi
                     title = { Text("Mercados", fontWeight = FontWeight.Bold) },
                     scrollBehavior = scroll,
                     actions = {
-                        ToolbarAction(Icons.Filled.Refresh, "Actualizar mercados", onClick = { viewModel.refreshMarkets() }, enabled = !refreshing)
-                        ToolbarAction(Icons.Filled.Search, "Buscar", onClick = { viewModel.open(Screen.Search) })
+                        androidx.compose.material3.IconButton(onClick = { viewModel.refreshMarkets() }, enabled = !refreshing) {
+                            androidx.compose.material3.Icon(Icons.Filled.Refresh, "Actualizar mercados")
+                        }
+                        androidx.compose.material3.IconButton(onClick = { viewModel.open(Screen.Search) }) {
+                            androidx.compose.material3.Icon(Icons.Filled.Search, "Buscar")
+                        }
                     },
                 )
             },
@@ -418,6 +422,8 @@ private fun MoverRow(rank: Int, quote: Quote, kind: Movers, selected: Boolean, n
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.width(22.dp),
         )
+        AssetIcon(quote.symbol, size = 28.dp)
+        Spacer(Modifier.width(8.dp))
         Column(Modifier.weight(1f)) {
             Text(quote.symbol, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1)
             Text(
@@ -535,8 +541,13 @@ private fun MarketCard(name: String, symbol: String, quote: Quote?, now: Long, s
         modifier = Modifier.padding(4.dp).fillMaxWidth(),
     ) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(listOfNotNull(symbol, quote?.currency).joinToString(" · "), style = MaterialTheme.typography.labelSmall, color = neutral, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                AssetIcon(symbol, size = 24.dp)
+                Column(Modifier.weight(1f)) {
+                    Text(name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(listOfNotNull(symbol, quote?.currency).joinToString(" · "), style = MaterialTheme.typography.labelSmall, color = neutral, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
             if (quote == null || freshness == QuoteFreshness.MISSING) {
                 Spacer(Modifier.height(24.dp))
                 Text("—", style = MaterialTheme.typography.titleMedium)

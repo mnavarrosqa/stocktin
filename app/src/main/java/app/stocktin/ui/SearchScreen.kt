@@ -6,9 +6,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -81,7 +83,7 @@ fun SearchScreen(viewModel: MainViewModel) {
         topBar = {
             TopAppBar(
                 navigationIcon = {
-                    ToolbarAction(Icons.AutoMirrored.Filled.ArrowBack, "Volver", onClick = { viewModel.back() })
+                    IconButton(onClick = { viewModel.back() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Volver") }
                 },
                 title = {
                     TextField(
@@ -98,7 +100,7 @@ fun SearchScreen(viewModel: MainViewModel) {
                         ),
                         trailingIcon = {
                             if (query.isNotEmpty()) {
-                                ToolbarAction(Icons.Default.Close, "Borrar", onClick = { viewModel.setQuery("") })
+                                IconButton(onClick = { viewModel.setQuery("") }) { Icon(Icons.Default.Close, "Borrar") }
                             }
                         },
                         modifier = Modifier.fillMaxWidth().focusRequester(focus),
@@ -131,6 +133,8 @@ fun SearchScreen(viewModel: MainViewModel) {
                                 .padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
+                            AssetIcon(result.symbol, size = 32.dp)
+                            Spacer(Modifier.width(10.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(result.symbol, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
                                 Text(result.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
@@ -192,6 +196,8 @@ private fun SearchHome(viewModel: MainViewModel, inList: List<String>) {
                         .padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    AssetIcon(symbol, size = 30.dp)
+                    Spacer(Modifier.width(8.dp))
                     Column(Modifier.weight(1f)) {
                         Text(symbol, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
                         Text(
