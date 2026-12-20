@@ -89,8 +89,10 @@ fun PriceChart(
     val extra = compare?.takeIf { it.size == prices.size }
     val base = baseline ?: prices.firstOrNull()
     // Los dos colores solo si la línea cruza la base; si no, el color de siempre.
-    val up = if (base != null && prices.any { it > base }) Up else color
-    val down = if (base != null && prices.any { it < base }) Down else color
+    val risingTone = marketTone(1.0)
+    val fallingTone = marketTone(-1.0)
+    val up = if (base != null && prices.any { it > base }) risingTone else color
+    val down = if (base != null && prices.any { it < base }) fallingTone else color
     val outside = before?.prices.orEmpty() + after?.prices.orEmpty()
     var low = minOf(prices.minOrNull() ?: 0.0, extra?.minOrNull() ?: Double.MAX_VALUE, base ?: Double.MAX_VALUE, outside.minOrNull() ?: Double.MAX_VALUE)
     var high = maxOf(prices.maxOrNull() ?: 0.0, extra?.maxOrNull() ?: -Double.MAX_VALUE, base ?: -Double.MAX_VALUE, outside.maxOrNull() ?: -Double.MAX_VALUE)
@@ -166,7 +168,7 @@ fun PriceChart(
                 val h = volumeHeight * v / maxVolume
                 val rising = if (i == 0) (opens.getOrNull(0) ?: prices[0]) <= prices[0] else prices[i] >= prices[i - 1]
                 drawRect(
-                    (if (rising) Up else Down).copy(alpha = 0.28f),
+                    (if (rising) risingTone else fallingTone).copy(alpha = 0.28f),
                     topLeft = Offset(x(i) - barWidth / 2, bottom - h),
                     size = androidx.compose.ui.geometry.Size(barWidth, h),
                 )
@@ -230,7 +232,7 @@ fun PriceChart(
             val bodyWidth = ((right - left) / prices.size * 0.65f).coerceIn(1.5f, 14.dp.toPx())
             prices.indices.forEach { i ->
                 val rising = prices[i] >= opens[i]
-                val c = if (rising) Up else Down
+                val c = if (rising) risingTone else fallingTone
                 val cx = x(i)
                 drawLine(c, Offset(cx, y(highs[i])), Offset(cx, y(lows[i])), strokeWidth = 1.dp.toPx())
                 val top0 = y(maxOf(opens[i], prices[i]))
@@ -291,7 +293,7 @@ fun PriceChart(
                         moveTo(mx, my - gap); lineTo(mx - r, my - gap - r * 1.6f); lineTo(mx + r, my - gap - r * 1.6f); close()
                     }
                 }
-                drawPath(path, if (buy) Up else Down)
+                drawPath(path, if (buy) risingTone else fallingTone)
             }
         }
         // El último precio: un punto con un halo.

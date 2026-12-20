@@ -188,6 +188,7 @@ class ScreenshotTest {
         launch()
         compose.onNodeWithTag("tab-MARKETS").performClick()
         settle()
+        compose.onNodeWithContentDescription("Actualizar mercados").assertExists()
         shot("03_mercados")
         compose.onRoot().performTouchInput { swipeUp() }
         settle()

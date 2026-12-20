@@ -77,13 +77,13 @@ class TickerWidget : GlanceAppWidget() {
                 .clickable(openSymbol(symbol)),
         ) {
             when {
-                quote == null -> {
+                quote == null || !QuoteQuality.valid(quote) -> {
                     Text(symbol, maxLines = 1, style = TextStyle(color = p.text, fontSize = 15.sp, fontWeight = FontWeight.Bold))
-                    Text("Sin datos todavía", style = TextStyle(color = p.secondary, fontSize = 12.sp))
+                    Text("Sin cotización", style = TextStyle(color = p.secondary, fontSize = 12.sp))
                 }
                 QuoteQuality.freshness(quote) == QuoteFreshness.STALE -> {
                     Text(symbol, maxLines = 1, style = TextStyle(color = p.text, fontSize = 13.sp, fontWeight = FontWeight.Bold))
-                    Text(Format.price(quote.price), maxLines = 1, style = TextStyle(color = p.text, fontSize = 14.sp))
+                    Text(Format.price(quote.price, quote.currency), maxLines = 1, style = TextStyle(color = p.text, fontSize = 14.sp))
                     Text("En caché", maxLines = 1, style = TextStyle(color = p.secondary, fontSize = 11.sp))
                 }
                 size.width < 120.dp || size.height < 80.dp -> Tiny(symbol, quote, p, showValue)
@@ -104,12 +104,12 @@ class TickerWidget : GlanceAppWidget() {
         ) {
             Text(symbol, maxLines = 1, style = TextStyle(color = p.text, fontSize = 13.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center))
             Text(
-                if (showValue) Format.change(quote.change) else Format.percent(quote.changePercent),
+                if (showValue) Format.change(quote.change, quote.currency) else Format.percent(quote.changePercent),
                 maxLines = 1,
                 style = TextStyle(color = if (quote.isUp) p.up else p.down, fontSize = 16.sp, fontWeight = FontWeight.Bold),
             )
             if (size.height >= 70.dp) {
-                Text(Format.price(quote.price), maxLines = 1, style = TextStyle(color = p.secondary, fontSize = 11.sp))
+                Text(Format.price(quote.price, quote.currency), maxLines = 1, style = TextStyle(color = p.secondary, fontSize = 11.sp))
             }
         }
     }
@@ -124,7 +124,7 @@ class TickerWidget : GlanceAppWidget() {
                 Text(quote.name, maxLines = 1, style = TextStyle(color = p.secondary, fontSize = 11.sp))
             }
             if (size.width >= 250.dp) {
-                SparkImage(quote, (size.width * 0.28f), (size.height - 30.dp).coerceIn(20.dp, 44.dp))
+                SparkImage(quote, (size.width * 0.28f), (size.height - 30.dp).coerceIn(20.dp, 44.dp), p)
                 Spacer(GlanceModifier.width(10.dp))
             }
             Column(horizontalAlignment = Alignment.End) {
@@ -150,11 +150,11 @@ class TickerWidget : GlanceAppWidget() {
         Text(quote.name, maxLines = 1, style = TextStyle(color = p.secondary, fontSize = 12.sp))
         Spacer(GlanceModifier.defaultWeight())
         if (size.height >= 150.dp) {
-            SparkImage(quote, size.width - 24.dp, (size.height * 0.3f).coerceAtMost(80.dp))
+            SparkImage(quote, size.width - 24.dp, (size.height * 0.3f).coerceAtMost(80.dp), p)
             Spacer(GlanceModifier.height(6.dp))
         }
         Text(
-            Format.price(quote.price),
+            Format.price(quote.price, quote.currency),
             maxLines = 1,
             style = TextStyle(color = p.text, fontSize = if (size.width >= 170.dp) 26.sp else 20.sp, fontWeight = FontWeight.Bold),
         )

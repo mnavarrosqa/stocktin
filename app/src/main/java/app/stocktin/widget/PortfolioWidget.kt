@@ -17,6 +17,8 @@ import androidx.glance.Image
 import androidx.glance.ImageProvider
 import androidx.glance.LocalContext
 import androidx.glance.LocalSize
+import androidx.glance.action.ActionParameters
+import androidx.glance.action.actionParametersOf
 import androidx.glance.action.actionStartActivity
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
@@ -57,6 +59,7 @@ import app.stocktin.data.QuoteQuality
 import app.stocktin.data.Repository
 import app.stocktin.data.Settings
 import app.stocktin.ui.MainActivity
+import app.stocktin.ui.Tab
 import kotlin.math.roundToInt
 
 /**
@@ -110,7 +113,7 @@ class PortfolioWidget : GlanceAppWidget() {
                 .widgetCorners()
                 .background(p.background)
                 .padding(horizontal = padding, vertical = if (size.height < 110.dp) 10.dp else 14.dp)
-                .clickable(actionStartActivity<MainActivity>()),
+                .clickable(actionStartActivity<MainActivity>(actionParametersOf(ActionParameters.Key<String>(MainActivity.EXTRA_TAB) to Tab.PORTFOLIO.name))),
             verticalAlignment = if (size.height < 100.dp) Alignment.CenterVertically else Alignment.Top,
         ) {
             val main = totals.firstOrNull()

@@ -173,5 +173,20 @@ class WidgetScreenshotTest {
 
     @Test fun portfolioHidden() = render("16_cartera_oculta", 250.dp, 120.dp) { PortfolioWidgetOf(hidden = true) }
 
+    @Test fun tickerCached() = render("19_simbolo_cache", 160.dp, 180.dp) {
+        TickerWidget().Content("AAPL", quote("AAPL").copy(refreshFailed = true), WidgetPalette.of(WidgetTheme.LIGHT), pill = true, showValue = false)
+    }
+
+    @Test fun mosaicQuoteQuality() = render("20_mosaico_estado", 340.dp, 290.dp) {
+        WatchlistWidget(scrollable = false).Content(
+            title = "Mi lista",
+            status = "1 sin cotización · 1 en caché",
+            market = null,
+            rows = listOf("AAPL" to quote("AAPL"), "NVDA" to quote("NVDA").copy(refreshFailed = true), "TSLA" to null),
+            layout = WidgetLayout.MOSAIC,
+            options = WatchlistWidget.RowOptions(WidgetPalette.of(WidgetTheme.DARK), true, true, true, true, false),
+        )
+    }
+
     @Test fun ticker2x2Dark() = render("13_simbolo_2x2_oscuro", 160.dp, 180.dp) { TickerWidgetOf("NVDA", WidgetTheme.DARK) }
 }

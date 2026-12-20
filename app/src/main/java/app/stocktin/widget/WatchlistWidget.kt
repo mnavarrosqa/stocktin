@@ -7,6 +7,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
@@ -306,8 +307,8 @@ class WatchlistWidget(
         val priceSp = if (big) 16f else 14f
         val changeSp = if (big) 13f else 12f
         val widest = quotes.maxOfOrNull { q ->
-            val change = if (options.showValue) Format.change(q.change) else Format.percent(q.changePercent)
-            maxOf(width(Format.price(q.price), priceSp), width(change, changeSp) + if (options.pill) 14f else 0f)
+            val change = if (options.showValue) Format.change(q.change, q.currency) else Format.percent(q.changePercent)
+            maxOf(width(Format.price(q.price, q.currency), priceSp), width(change, changeSp) + if (options.pill) 14f else 0f)
         } ?: 60f
         return (widest * fontScale + 6f).dp.coerceIn(52.dp, 150.dp)
     }
@@ -352,7 +353,8 @@ class WatchlistWidget(
     ) {
         val p = options.palette
         val open = openSymbol(symbol)
-        val label = if (QuoteQuality.freshness(quote) == QuoteFreshness.STALE) "$symbol · caché" else symbol
+        val freshness = QuoteQuality.freshness(quote)
+        val label = symbol
         if (density == RowDensity.TINY) {
             Column(modifier = GlanceModifier.fillMaxWidth().padding(vertical = 5.dp).clickable(open)) {
                 Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -362,16 +364,16 @@ class WatchlistWidget(
                         style = TextStyle(color = p.text, fontSize = 13.sp, fontWeight = FontWeight.Bold),
                         modifier = GlanceModifier.defaultWeight(),
                     )
-                    if (quote != null) {
+                    if (quote != null && freshness != QuoteFreshness.MISSING) {
                         Text(
-                            Format.percent(quote.changePercent),
+                            if (freshness == QuoteFreshness.STALE) "Caché" else Format.percent(quote.changePercent),
                             maxLines = 1,
-                            style = TextStyle(color = if (quote.isUp) p.up else p.down, fontSize = 12.sp, fontWeight = FontWeight.Bold),
+                            style = TextStyle(color = if (freshness == QuoteFreshness.STALE) p.secondary else if (quote.isUp) p.up else p.down, fontSize = 12.sp, fontWeight = FontWeight.Bold),
                         )
                     }
                 }
-                if (quote != null) {
-                    Text(Format.price(quote.price), maxLines = 1, style = TextStyle(color = p.secondary, fontSize = 12.sp))
+                if (quote != null && freshness != QuoteFreshness.MISSING) {
+                    Text(Format.price(quote.price, quote.currency), maxLines = 1, style = TextStyle(color = p.secondary, fontSize = 12.sp))
                 }
             }
             return
@@ -391,12 +393,12 @@ class WatchlistWidget(
                     Text(quote.name, maxLines = 1, style = TextStyle(color = p.secondary, fontSize = if (big) 12.sp else 11.sp))
                 }
             }
-            if (options.showSpark && sparkWidth > 0.dp && quote != null) {
+            if (options.showSpark && sparkWidth > 0.dp && quote != null && freshness != QuoteFreshness.STALE && freshness != QuoteFreshness.MISSING) {
                 Spacer(GlanceModifier.width(8.dp))
-                SparkImage(quote, sparkWidth, 28.dp)
+                SparkImage(quote, sparkWidth, 28.dp, p)
                 Spacer(GlanceModifier.width(12.dp))
             }
-            if (quote == null) {
+            if (quote == null || freshness == QuoteFreshness.MISSING) {
                 Text("—", style = TextStyle(color = p.secondary, fontSize = 15.sp))
                 return@Row
             }
@@ -406,9 +408,13 @@ class WatchlistWidget(
                 horizontalAlignment = Alignment.End,
             ) {
                 PriceText(quote, p, if (big) 16.sp else 14.sp)
-                ChangeText(quote, p, options.pill, options.showValue, if (big) 13.sp else 12.sp, 0.dp, alignEnd = true, fitContent = true)
+                if (freshness == QuoteFreshness.STALE) {
+                    Text("En caché", style = TextStyle(color = p.secondary, fontSize = 11.sp))
+                } else {
+                    ChangeText(quote, p, options.pill, options.showValue, if (big) 13.sp else 12.sp, 0.dp, alignEnd = true, fitContent = true)
+                }
                 val ext = quote.extChangePercent
-                if (options.showExt && big && quote.extSession != null && ext != null) {
+                if (freshness != QuoteFreshness.STALE && options.showExt && big && quote.extSession != null && ext != null) {
                     Row {
                         Text(
                             "${quote.extSession.label} ",
@@ -448,6 +454,8 @@ class WatchlistWidget(
 
     @Composable
     private fun Tile(symbol: String, quote: Quote?, height: Dp, options: RowOptions) {
+        val freshness = QuoteQuality.freshness(quote)
+        val dated = freshness == QuoteFreshness.STALE || freshness == QuoteFreshness.MISSING
         val white = ColorProvider(Color.White)
         val faded = ColorProvider(Color.White.copy(alpha = 0.85f))
         Column(
@@ -455,7 +463,7 @@ class WatchlistWidget(
                 .fillMaxWidth()
                 .height(height)
                 .cornerRadius(12.dp)
-                .background(ColorProvider(heatColor(quote?.changePercent)))
+                .background(ColorProvider(heatColor(quote?.changePercent?.takeUnless { dated })))
                 .padding(horizontal = 6.dp, vertical = 4.dp)
                 .clickable(openSymbol(symbol)),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -466,14 +474,14 @@ class WatchlistWidget(
                 maxLines = 1,
                 style = TextStyle(color = white, fontSize = 13.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center),
             )
-            if (quote != null) {
+            if (quote != null && freshness != QuoteFreshness.MISSING) {
                 Text(
-                    if (options.showValue) Format.change(quote.change) else Format.percent(quote.changePercent),
+                    if (freshness == QuoteFreshness.STALE) "Caché" else if (options.showValue) Format.change(quote.change, quote.currency) else Format.percent(quote.changePercent),
                     maxLines = 1,
                     style = TextStyle(color = white, fontSize = if (height >= 64.dp) 16.sp else 14.sp, fontWeight = FontWeight.Bold),
                 )
                 if (height >= 64.dp) {
-                    Text(Format.price(quote.price), maxLines = 1, style = TextStyle(color = faded, fontSize = 11.sp))
+                    Text(Format.price(quote.price, quote.currency), maxLines = 1, style = TextStyle(color = faded, fontSize = 11.sp))
                 }
             }
         }
@@ -526,7 +534,7 @@ fun GlanceModifier.widgetCorners(): GlanceModifier =
 @Composable
 fun PriceText(quote: Quote, p: WidgetPalette, fontSize: TextUnit, width: Dp? = null) {
     Text(
-        Format.price(quote.price),
+        Format.price(quote.price, quote.currency),
         maxLines = 1,
         style = TextStyle(color = p.text, fontSize = fontSize, fontWeight = FontWeight.Bold, textAlign = TextAlign.End),
         modifier = if (width != null) GlanceModifier.width(width) else GlanceModifier,
@@ -548,7 +556,7 @@ fun ChangeText(
     fitContent: Boolean = false,
 ) {
     val fixed = alignEnd && !fitContent
-    val text = if (showValue) Format.change(quote.change) else Format.percent(quote.changePercent)
+    val text = if (showValue) Format.change(quote.change, quote.currency) else Format.percent(quote.changePercent)
     if (pill) {
         Box(
             modifier = GlanceModifier
@@ -581,18 +589,20 @@ fun ChangeText(
 
 /** El minigráfico del día de [quote], con el cierre anterior punteado. */
 @Composable
-fun SparkImage(quote: Quote, width: Dp, height: Dp) {
-    val density = LocalContext.current.resources.displayMetrics.density
+fun SparkImage(quote: Quote, width: Dp, height: Dp, p: WidgetPalette) {
+    val context = LocalContext.current
+    val density = context.resources.displayMetrics.density
+    val tone = (if (quote.isUp) p.up else p.down).getColor(context).toArgb()
     // Los widgets tienen un límite de memoria para imágenes: nunca más de 600 px de ancho.
     val w = min(width, 600.dp / density)
-    val bitmap = remember(quote.spark, quote.previousClose, quote.isUp, w, height) {
+    val bitmap = remember(quote.spark, quote.previousClose, tone, w, height) {
         val px = (w.value * density).toInt()
         Sparkline.render(
             prices = Sparkline.downsample(quote.spark, px / 2),
             baseline = quote.previousClose,
             widthPx = px,
             heightPx = (height.value * density).toInt(),
-            color = if (quote.isUp) WidgetPalette.UP else WidgetPalette.DOWN,
+            color = tone,
             baselineColor = WidgetPalette.BASELINE,
             density = density,
         )

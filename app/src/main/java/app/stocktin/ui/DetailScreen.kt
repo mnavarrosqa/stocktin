@@ -213,7 +213,7 @@ fun DetailScreen(viewModel: MainViewModel, symbol: String, inPane: Boolean = fal
                 onDismiss = { alertSheet = false },
             )
         }
-        if (quote == null) {
+        if (quote == null || !QuoteQuality.valid(quote)) {
             Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
                 if (refreshing || state?.loading == true) CircularProgressIndicator()
                 else Text("Sin cotización disponible", color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -338,61 +338,65 @@ private fun Header(
     baseline: Double?,
     selected: Int?,
 ) {
-    // Precio: el del punto que se está mirando en el gráfico, o el actual.
+    // Separar el punto histórico seleccionado de la última cotización recibida.
     val shownPrice = selected?.let { prices.getOrNull(it) }
         ?: if (range == ChartRange.DAY) quote.price else prices.lastOrNull() ?: quote.price
-    val change = if (range == ChartRange.DAY && selected == null) quote.change else baseline?.let { shownPrice - it } ?: 0.0
-    val percent = if (range == ChartRange.DAY && selected == null) {
-        quote.changePercent
-    } else {
-        baseline?.takeIf { it != 0.0 }?.let { change / it * 100 } ?: 0.0
+    val change = if (range == ChartRange.DAY && selected == null) quote.change else baseline?.let { shownPrice - it }
+    val percent = if (range == ChartRange.DAY && selected == null) quote.changePercent
+        else baseline?.takeIf { it != 0.0 }?.let { (shownPrice - it) / it * 100 }
+    val freshness = QuoteQuality.freshness(quote)
+    val neutral = MaterialTheme.colorScheme.onSurfaceVariant
+    val status = when (freshness) {
+        QuoteFreshness.STALE -> "En caché"
+        QuoteFreshness.CLOSED -> "Último cierre"
+        QuoteFreshness.FRESH -> "Última cotización"
+        QuoteFreshness.MISSING -> "Sin cotización"
     }
-    Column(Modifier.padding(horizontal = 20.dp)) {
-        Text(quote.name, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-        Text(
-            Format.price(shownPrice),
-            style = MaterialTheme.typography.displayMedium.tabular(),
-            fontWeight = FontWeight.Bold,
-        )
-        Row(verticalAlignment = Alignment.CenterVertically) {
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(quote.name, style = MaterialTheme.typography.titleMedium, color = neutral, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
-                "${Format.change(change)} (${Format.percent(percent)})",
-                color = changeColor(change),
-                style = MaterialTheme.typography.titleMedium.tabular(),
-                fontWeight = FontWeight.SemiBold,
+                listOfNotNull(quote.currency, selected?.let { timestamps.getOrNull(it) }?.let { pointTime(it, range) }
+                    ?: if (range == ChartRange.DAY) status else range.label).joinToString(" · "),
+                style = MaterialTheme.typography.labelMedium,
+                color = neutral,
             )
-            Spacer(Modifier.width(8.dp))
             Text(
-                selected?.let { timestamps.getOrNull(it) }?.let { pointTime(it, range) }
-                    ?: if (range == ChartRange.DAY) {
-                        if (QuoteQuality.freshness(quote) == QuoteFreshness.STALE) "En caché" else "Hoy"
-                    } else range.label,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                Format.price(shownPrice, quote.currency),
+                style = MaterialTheme.typography.headlineLarge.tabular(),
+                fontWeight = FontWeight.Bold,
             )
-        }
-        val ext = quote.extChangePercent
-        if (quote.extSession != null && ext != null && selected == null) {
-            Row(Modifier.padding(top = 2.dp)) {
+            if (change != null && percent != null) {
+                Text(
+                    "${Format.change(change, quote.currency)} (${Format.percent(percent)})",
+                    color = if (freshness == QuoteFreshness.STALE && range == ChartRange.DAY && selected == null) neutral else marketTone(change),
+                    style = MaterialTheme.typography.titleMedium.tabular(),
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            val ext = quote.extChangePercent
+            if (freshness != QuoteFreshness.STALE && quote.extSession != null && ext != null && selected == null) {
                 Text(
                     (if (quote.extSession == ExtSession.PRE) "Pre-apertura " else "Post-cierre ") +
-                        quote.extPrice?.let(Format::price).orEmpty() + "  ",
-                    style = MaterialTheme.typography.bodyMedium.tabular(),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        quote.extPrice?.let { Format.price(it, quote.currency) }.orEmpty() + " · " + Format.percent(ext),
+                    color = marketTone(ext), style = MaterialTheme.typography.bodySmall.tabular(),
                 )
-                Text(Format.percent(ext), color = changeColor(ext), style = MaterialTheme.typography.bodyMedium.tabular(), fontWeight = FontWeight.Medium)
             }
+            Text(
+                listOfNotNull(
+                    quote.exchange,
+                    if (freshness == QuoteFreshness.STALE) "En caché".takeIf { range != ChartRange.DAY || selected != null } else (BymaHours.label(quote) ?: Format.marketState(quote.marketState)).ifEmpty { null },
+                    quote.time.takeIf { it > 0 }?.let { Format.time(it * 1000) },
+                ).joinToString(" · "),
+                style = MaterialTheme.typography.labelSmall,
+                color = neutral,
+            )
         }
-        Text(
-            listOfNotNull(
-                quote.exchange,
-                quote.currency,
-                (BymaHours.label(quote) ?: Format.marketState(quote.marketState)).ifEmpty { null },
-            ).joinToString(" · "),
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = 4.dp),
-        )
     }
 }
 
@@ -421,7 +425,7 @@ private fun ChartBlock(
             prices.size >= 2 -> PriceChart(
                 prices = prices,
                 baseline = baseline,
-                color = changeColor(prices.last() - (baseline ?: prices.first())),
+                color = marketTone(prices.last() - (baseline ?: prices.first())),
                 selected = selected,
                 onSelect = { index ->
                     // Un toquecito al pasar por cada punto, como en Robinhood.
@@ -474,7 +478,7 @@ private fun CompareRow(
                 Text(
                     "$symbol ${Format.percent(symbolPercent)}",
                     style = MaterialTheme.typography.labelLarge.tabular(),
-                    color = changeColor(symbolPercent),
+                    color = marketTone(symbolPercent),
                     fontWeight = FontWeight.SemiBold,
                 )
                 Text(
@@ -520,17 +524,17 @@ private fun RangeSelector(current: ChartRange, onSelect: (ChartRange) -> Unit) {
 @Composable
 private fun Stats(quote: Quote) {
     val stats = listOfNotNull(
-        quote.open?.let { "Apertura" to Format.price(it) },
-        quote.previousClose?.let { "Cierre anterior" to Format.price(it) },
-        quote.dayHigh?.let { "Máximo del día" to Format.price(it) },
-        quote.dayLow?.let { "Mínimo del día" to Format.price(it) },
+        quote.open?.let { "Apertura" to Format.price(it, quote.currency) },
+        quote.previousClose?.let { "Cierre anterior" to Format.price(it, quote.currency) },
+        quote.dayHigh?.let { "Máximo del día" to Format.price(it, quote.currency) },
+        quote.dayLow?.let { "Mínimo del día" to Format.price(it, quote.currency) },
         quote.volume?.takeIf { it > 0 }?.let { "Volumen" to Format.compact(it.toDouble()) },
         quote.marketCap?.takeIf { it > 0 }?.let { "Cap. de mercado" to Format.compact(it) },
         quote.pe?.let { "P/E (12 meses)" to String.format(Locale.US, "%.1f", it) },
-        quote.eps?.let { "Ganancia por acción" to Format.price(it) },
+        quote.eps?.let { "Ganancia por acción" to Format.price(it, quote.currency) },
         quote.dividendYield?.let { "Dividendo anual" to String.format(Locale.US, "%.2f%%", it) },
-        quote.avg50?.let { "Media 50 días" to Format.price(it) },
-        quote.avg200?.let { "Media 200 días" to Format.price(it) },
+        quote.avg50?.let { "Media 50 días" to Format.price(it, quote.currency) },
+        quote.avg200?.let { "Media 200 días" to Format.price(it, quote.currency) },
         nextEarnings(quote)?.let { "Próximo balance" to it },
     )
     BoxWithConstraints(Modifier.padding(horizontal = 16.dp)) {
@@ -542,7 +546,7 @@ private fun Stats(quote: Quote) {
             }
             Surface(
                 shape = RoundedCornerShape(20.dp),
-                color = MaterialTheme.colorScheme.surfaceContainer,
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
                 modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
             ) {
                 Column(Modifier.padding(vertical = 8.dp)) {
@@ -627,7 +631,7 @@ private fun CompanyCard(info: CompanyInfo) {
     var expanded by remember { mutableStateOf(false) }
     Surface(
         shape = RoundedCornerShape(24.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -671,7 +675,7 @@ private fun CompanyCard(info: CompanyInfo) {
                             Text(
                                 (if (it >= 0) "Superó " else "Por debajo ") + Format.percent(it),
                                 style = MaterialTheme.typography.labelLarge.tabular(),
-                                color = changeColor(it),
+                                color = marketTone(it),
                                 fontWeight = FontWeight.SemiBold,
                             )
                         }
@@ -688,7 +692,7 @@ private fun NotesBlock(note: String?, onEdit: () -> Unit) {
     Surface(
         onClick = onEdit,
         shape = RoundedCornerShape(24.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
     ) {
         Row(Modifier.padding(16.dp), verticalAlignment = Alignment.Top) {
