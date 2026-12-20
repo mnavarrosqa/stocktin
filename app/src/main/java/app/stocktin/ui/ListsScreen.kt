@@ -75,6 +75,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.stocktin.data.Format
@@ -155,22 +156,18 @@ fun ListsScreen(viewModel: MainViewModel, selectedSymbol: String?, bottomPadding
                             contentDescription = null,
                             modifier = Modifier.padding(end = 8.dp).size(27.dp),
                         )
-                        Text(stringResource(R.string.app_name), fontWeight = FontWeight.Bold, maxLines = 1)
+                        Text(stringResource(R.string.app_name), fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 },
                 scrollBehavior = scroll,
                 actions = {
                     if (editing) {
-                        FilledTonalButton(onClick = { editing = false }, modifier = Modifier.padding(end = 8.dp)) {
-                            Icon(Icons.Filled.Check, null)
-                            Spacer(Modifier.padding(start = 6.dp))
-                            Text("Listo")
-                        }
+                        ToolbarAction(Icons.Filled.Check, "Listo", onClick = { editing = false }, selected = true)
                     } else {
-                        IconButton(onClick = { viewModel.open(Screen.Search) }) { Icon(Icons.Filled.Search, "Buscar") }
-                        IconButton(onClick = { viewModel.refresh() }, enabled = !refreshing) { Icon(Icons.Filled.Refresh, "Actualizar") }
+                        ToolbarAction(Icons.Filled.Search, "Buscar", onClick = { viewModel.open(Screen.Search) })
+                        ToolbarAction(Icons.Filled.Refresh, "Actualizar", onClick = { viewModel.refresh() }, enabled = !refreshing)
                         Box {
-                            IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "Más") }
+                            ToolbarAction(Icons.Filled.MoreVert, "Más", onClick = { menu = true })
                             ListMenu(
                                 expanded = menu,
                                 listName = list.name,

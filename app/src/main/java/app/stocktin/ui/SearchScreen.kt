@@ -81,7 +81,7 @@ fun SearchScreen(viewModel: MainViewModel) {
         topBar = {
             TopAppBar(
                 navigationIcon = {
-                    IconButton(onClick = { viewModel.back() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Volver") }
+                    ToolbarAction(Icons.AutoMirrored.Filled.ArrowBack, "Volver", onClick = { viewModel.back() })
                 },
                 title = {
                     TextField(
@@ -98,7 +98,7 @@ fun SearchScreen(viewModel: MainViewModel) {
                         ),
                         trailingIcon = {
                             if (query.isNotEmpty()) {
-                                IconButton(onClick = { viewModel.setQuery("") }) { Icon(Icons.Default.Close, "Borrar") }
+                                ToolbarAction(Icons.Default.Close, "Borrar", onClick = { viewModel.setQuery("") })
                             }
                         },
                         modifier = Modifier.fillMaxWidth().focusRequester(focus),

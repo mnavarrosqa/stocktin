@@ -337,8 +337,8 @@ fun PortfolioScreen(viewModel: MainViewModel, selectedSymbol: String?, bottomPad
             TopAppBar(
                 title = { Text("Cartera", fontWeight = FontWeight.Bold) },
                 actions = {
-                    IconButton(onClick = { viewModel.open(Screen.Search) }) { Icon(Icons.Filled.Search, "Buscar") }
-                    IconButton(onClick = { viewModel.refresh() }, enabled = !refreshing) { Icon(Icons.Filled.Refresh, "Actualizar") }
+                    ToolbarAction(Icons.Filled.Search, "Buscar", onClick = { viewModel.open(Screen.Search) })
+                    ToolbarAction(Icons.Filled.Refresh, "Actualizar", onClick = { viewModel.refresh() }, enabled = !refreshing)
                 },
             )
         },

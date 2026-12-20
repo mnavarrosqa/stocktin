@@ -139,33 +139,28 @@ fun DetailScreen(viewModel: MainViewModel, symbol: String, inPane: Boolean = fal
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = background),
                 windowInsets = if (inPane) WindowInsets(0) else TopAppBarDefaults.windowInsets,
                 navigationIcon = {
-                    IconButton(onClick = { viewModel.back() }) {
-                        Icon(if (inPane) Icons.Filled.Close else Icons.AutoMirrored.Filled.ArrowBack, if (inPane) "Cerrar" else "Volver")
-                    }
+                    ToolbarAction(
+                        if (inPane) Icons.Filled.Close else Icons.AutoMirrored.Filled.ArrowBack,
+                        if (inPane) "Cerrar" else "Volver",
+                        onClick = { viewModel.back() },
+                    )
                 },
                 title = { Text(symbol, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 actions = {
-                    if (quote != null) {
-                        IconButton(onClick = { alertSheet = true }) {
-                            BadgedBox(badge = { if (alerts.isNotEmpty()) Badge { Text("${alerts.size}") } }) {
-                                Icon(Icons.Filled.Notifications, "Nueva alerta de precio")
-                            }
-                        }
-                    }
+                    ToolbarAction(
+                        Icons.Filled.Notifications,
+                        "Nueva alerta de precio",
+                        onClick = { alertSheet = true },
+                        enabled = quote != null && QuoteQuality.valid(quote),
+                        badge = alerts.size,
+                    )
                     Box {
-                        if (inPane) {
-                            IconButton(onClick = { listMenu = true }) {
-                                Icon(if (inAnyList) Icons.Filled.Check else Icons.Filled.Add,
-                                    if (inAnyList) "En tus listas" else "Agregar a listas",
-                                    tint = MaterialTheme.colorScheme.primary)
-                            }
-                        } else {
-                            FilledTonalButton(onClick = { listMenu = true }, modifier = Modifier.padding(end = 8.dp)) {
-                                Icon(if (inAnyList) Icons.Filled.Check else Icons.Filled.Add, null)
-                                Spacer(Modifier.width(6.dp))
-                                Text(if (inAnyList) "En tus listas" else "Agregar")
-                            }
-                        }
+                        ToolbarAction(
+                            if (inAnyList) Icons.Filled.Check else Icons.Filled.Add,
+                            if (inAnyList) "En tus listas" else "Agregar a listas",
+                            onClick = { listMenu = true },
+                            selected = inAnyList,
+                        )
                         DropdownMenu(expanded = listMenu, onDismissRequest = { listMenu = false }) {
                             lists.forEach { list ->
                                 DropdownMenuItem(

@@ -2,6 +2,8 @@ package app.stocktin.screenshots
 
 import android.content.Context
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
@@ -108,8 +110,6 @@ class ScreenshotTest {
     private fun openSymbol(symbol: String) {
         val list = compose.onAllNodes(hasScrollToNodeAction()).onFirst()
         list.performScrollToNode(hasText(symbol))
-        // Queda pegado abajo, debajo de la barra flotante: se sube un poco más.
-        list.performTouchInput { swipeUp(startY = bottom * 0.6f, endY = bottom * 0.3f) }
         settle()
         compose.onAllNodesWithText(symbol).onFirst().performClick()
     }
@@ -286,6 +286,63 @@ class ScreenshotTest {
         shot("07b_ajustes_abajo")
     }
 
+    /** Pantalla exterior angosta: todos los destinos y acciones se ven y responden. */
+    @Test
+    @Config(qualifiers = COVER)
+    fun foldedCoverNavigation() {
+        launch()
+        fun assertBar() {
+            listOf("LISTS", "MARKETS", "PORTFOLIO", "SETTINGS").forEach { tab ->
+                compose.onNodeWithTag("tab-$tab").assertIsDisplayed()
+                compose.onNodeWithTag("nav-icon-$tab", useUnmergedTree = true).assertIsDisplayed()
+            }
+        }
+        assertBar()
+        compose.onNodeWithTag("tab-LISTS").assertIsSelected()
+        listOf("Buscar", "Actualizar", "Más").forEach { label ->
+            compose.onNodeWithContentDescription(label, useUnmergedTree = true).assertIsDisplayed()
+        }
+        shot("21_plegado_listas")
+        compose.onNodeWithContentDescription("Más").performClick()
+        settle()
+        compose.onNodeWithText("Ordenar y quitar símbolos").assertIsDisplayed()
+        compose.onNodeWithText("Ordenar y quitar símbolos").performClick()
+        settle()
+        compose.onNodeWithContentDescription("Listo").assertIsDisplayed().performClick()
+        settle()
+        openSymbol("NVDA")
+        settle()
+        assertBar()
+        compose.onNodeWithContentDescription("Nueva alerta de precio", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithContentDescription("En tus listas", useUnmergedTree = true).assertIsDisplayed()
+        shot("22_plegado_detalle")
+        compose.onNodeWithTag("tab-MARKETS").performClick()
+        settle()
+        assertBar()
+        compose.onNodeWithTag("tab-MARKETS").assertIsSelected()
+        compose.onNodeWithContentDescription("Actualizar mercados", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithContentDescription("Buscar", useUnmergedTree = true).assertIsDisplayed()
+        shot("23_plegado_mercados")
+        compose.onNodeWithTag("tab-PORTFOLIO").performClick()
+        settle()
+        assertBar()
+        compose.onNodeWithContentDescription("Actualizar", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithTag("tab-SETTINGS").performClick()
+        settle()
+        assertBar()
+        compose.onNodeWithContentDescription("Buscar", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h700dp-night-xxhdpi")
+    fun foldedCoverDark() {
+        launch()
+        compose.onNodeWithTag("nav-icon-LISTS", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithTag("nav-icon-SETTINGS", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithContentDescription("Buscar", useUnmergedTree = true).assertIsDisplayed()
+        shot("24_plegado_oscuro")
+    }
+
     @Test
     @Config(qualifiers = UNFOLDED)
     fun unfolded() {
@@ -320,6 +377,7 @@ class ScreenshotTest {
     }
 }
 
+const val COVER = "w320dp-h700dp-xxhdpi"
 const val FOLD = "w690dp-h800dp-xhdpi"
 const val TABLET = "w1280dp-h800dp-land-mdpi"
 private const val PHONE_SIZE = "w411dp-h914dp"

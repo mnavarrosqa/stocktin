@@ -133,12 +133,8 @@ fun MarketsScreen(viewModel: MainViewModel, selectedSymbol: String?, bottomPaddi
                     title = { Text("Mercados", fontWeight = FontWeight.Bold) },
                     scrollBehavior = scroll,
                     actions = {
-                        androidx.compose.material3.IconButton(onClick = { viewModel.refreshMarkets() }, enabled = !refreshing) {
-                            androidx.compose.material3.Icon(Icons.Filled.Refresh, "Actualizar mercados")
-                        }
-                        androidx.compose.material3.IconButton(onClick = { viewModel.open(Screen.Search) }) {
-                            androidx.compose.material3.Icon(Icons.Filled.Search, "Buscar")
-                        }
+                        ToolbarAction(Icons.Filled.Refresh, "Actualizar mercados", onClick = { viewModel.refreshMarkets() }, enabled = !refreshing)
+                        ToolbarAction(Icons.Filled.Search, "Buscar", onClick = { viewModel.open(Screen.Search) })
                     },
                 )
             },

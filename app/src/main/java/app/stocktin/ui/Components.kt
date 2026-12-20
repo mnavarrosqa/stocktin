@@ -14,6 +14,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.ui.draw.shadow
 import androidx.compose.foundation.layout.Arrangement
@@ -24,6 +26,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -40,14 +48,15 @@ import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -56,6 +65,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
@@ -75,42 +86,96 @@ fun TextStyle.tabular() = copy(fontFeatureSettings = "tnum")
 
 /** El ícono de una pestaña; con [badge], un punto que avisa algo (por ejemplo, una versión nueva). */
 @Composable
-fun TabIcon(tab: Tab, contentDescription: String?, badge: Boolean = false) {
+fun TabIcon(tab: Tab, contentDescription: String?, badge: Boolean = false, modifier: Modifier = Modifier) {
     BadgedBox(badge = { if (badge) Badge() }) {
         when (tab) {
-            Tab.LISTS -> Icon(Icons.AutoMirrored.Filled.List, contentDescription)
-            Tab.MARKETS -> Icon(painterResource(R.drawable.ic_tab_markets), contentDescription)
-            Tab.PORTFOLIO -> Icon(painterResource(R.drawable.ic_wallet), contentDescription)
-            Tab.SETTINGS -> Icon(Icons.Filled.Settings, contentDescription)
+            Tab.LISTS -> Icon(Icons.AutoMirrored.Filled.List, contentDescription, modifier)
+            Tab.MARKETS -> Icon(painterResource(R.drawable.ic_tab_markets), contentDescription, modifier)
+            Tab.PORTFOLIO -> Icon(painterResource(R.drawable.ic_wallet), contentDescription, modifier)
+            Tab.SETTINGS -> Icon(Icons.Filled.Settings, contentDescription, modifier)
         }
     }
 }
 
-/** Cuatro destinos principales con nombre siempre visible. La búsqueda vive en el encabezado. */
+/** Navegación compacta de ancho completo, sin la cápsula alta de Material. */
 @Composable
-fun MainTabBar(current: Tab, onSelect: (Tab) -> Unit, modifier: Modifier = Modifier, badge: Tab? = null) {
-    NavigationBar(
-        modifier = modifier.fillMaxWidth(),
-        containerColor = MaterialTheme.colorScheme.surfaceContainer,
-        tonalElevation = 0.dp,
-        windowInsets = WindowInsets(0, 0, 0, 0),
+fun MainTabBar(
+    current: Tab,
+    onSelect: (Tab) -> Unit,
+    modifier: Modifier = Modifier,
+    badge: Tab? = null,
+) {
+    val colors = MaterialTheme.colorScheme
+    Surface(modifier = modifier.fillMaxWidth(), color = colors.surfaceContainerLow, tonalElevation = 0.dp) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
+        ) {
+            HorizontalDivider(color = colors.outlineVariant)
+            Row(
+                Modifier.fillMaxWidth().selectableGroup(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Tab.entries.forEach { item ->
+                    val selected = item == current
+                    val color = if (selected) colors.primary else colors.onSurfaceVariant
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 60.dp)
+                            .testTag("tab-" + item.name)
+                            .selectable(selected = selected, role = Role.Tab, onClick = { onSelect(item) })
+                            .padding(horizontal = 2.dp, vertical = 5.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
+                    ) {
+                        Box(
+                            Modifier.width(24.dp).height(3.dp).clip(RoundedCornerShape(2.dp))
+                                .background(if (selected) colors.primary else Color.Transparent),
+                        )
+                        CompositionLocalProvider(LocalContentColor provides color) {
+                            TabIcon(item, null, badge = item == badge, modifier = Modifier.size(26.dp).testTag("nav-icon-" + item.name))
+                        }
+                        Text(
+                            item.label,
+                            color = color,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Acciones de la barra superior: iconos de contraste alto y blancos táctiles de 48 dp.
+ * No desaparecen al cargar los datos; se deshabilitan si todavía no se pueden ejecutar. */
+@Composable
+fun ToolbarAction(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    selected: Boolean = false,
+    badge: Int = 0,
+) {
+    val colors = MaterialTheme.colorScheme
+    IconButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier.size(48.dp).testTag("action-" + label),
+        colors = IconButtonDefaults.iconButtonColors(
+            contentColor = if (selected) colors.primary else colors.onSurface,
+            disabledContentColor = colors.onSurfaceVariant,
+        ),
     ) {
-        Tab.entries.forEach { item ->
-            NavigationBarItem(
-                selected = item == current,
-                onClick = { onSelect(item) },
-                modifier = Modifier.testTag("tab-" + item.name),
-                icon = { TabIcon(item, null, badge = item == badge) },
-                label = { Text(item.label, style = MaterialTheme.typography.labelSmall, maxLines = 1) },
-                alwaysShowLabel = true,
-                colors = NavigationBarItemDefaults.colors(
-                    selectedIconColor = MaterialTheme.colorScheme.primary,
-                    selectedTextColor = MaterialTheme.colorScheme.primary,
-                    indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                ),
-            )
+        BadgedBox(badge = { if (badge > 0) Badge { Text(badge.toString()) } }) {
+            Icon(icon, contentDescription = label, modifier = Modifier.size(24.dp))
         }
     }
 }
