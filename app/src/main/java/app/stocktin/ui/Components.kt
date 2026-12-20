@@ -57,6 +57,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -98,7 +99,8 @@ fun MainTabBar(current: Tab, onSelect: (Tab) -> Unit, modifier: Modifier = Modif
             NavigationBarItem(
                 selected = item == current,
                 onClick = { onSelect(item) },
-                icon = { TabIcon(item, item.label, badge = item == badge) },
+                modifier = Modifier.testTag("tab-" + item.name),
+                icon = { TabIcon(item, null, badge = item == badge) },
                 label = { Text(item.label, style = MaterialTheme.typography.labelSmall, maxLines = 1) },
                 alwaysShowLabel = true,
                 colors = NavigationBarItemDefaults.colors(
@@ -169,7 +171,7 @@ fun QuoteRow(
                         Icon(
                             painterResource(R.drawable.ic_wallet),
                             contentDescription = "En tu cartera",
-                            tint = changeColor(gainPercent),
+                            tint = marketTone(gainPercent),
                             modifier = Modifier.size(13.dp),
                         )
                     }
@@ -180,7 +182,7 @@ fun QuoteRow(
                             Text(
                                 Format.percent(gainPercent) + " · ",
                                 style = MaterialTheme.typography.bodySmall.tabular(),
-                                color = changeColor(gainPercent),
+                                color = marketTone(gainPercent),
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
                                 softWrap = false,
@@ -218,7 +220,7 @@ fun QuoteRow(
                 Sparkline(
                     prices = quote.spark,
                     baseline = quote.previousClose,
-                    color = changeColor(quote.change),
+                    color = marketTone(quote.change),
                     modifier = Modifier.weight(1f).widthIn(max = 180.dp).height(32.dp),
                 )
                 Spacer(Modifier.width(10.dp))
@@ -237,7 +239,7 @@ fun QuoteRow(
                         Text(
                             Format.percent(ext),
                             style = MaterialTheme.typography.bodySmall.tabular(),
-                            color = changeColor(ext),
+                            color = marketTone(ext),
                             fontWeight = FontWeight.Medium,
                         )
                     }

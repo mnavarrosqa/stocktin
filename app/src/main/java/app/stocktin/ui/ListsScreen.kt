@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -453,10 +454,6 @@ private fun DashboardStatus(quotes: Map<String, Quote>, now: Long, refreshing: B
 private fun MarketStrip(quotes: Map<String, Quote>, now: Long, onOpen: (String) -> Unit, onMarkets: () -> Unit) {
     val rates = Dollar.rates(quotes, now)
     Column {
-        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Mercados", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-            TextButton(onClick = onMarkets) { Text("Ver todo") }
-        }
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val tileWidth = ((maxWidth - 40.dp) / 3).coerceAtLeast(104.dp).coerceAtMost(150.dp)
             Row(
@@ -466,7 +463,7 @@ private fun MarketStrip(quotes: Map<String, Quote>, now: Long, onOpen: (String) 
                 STRIP_SYMBOLS.forEachIndexed { index, (symbol, name) ->
                     if (index == 2) {
                         Surface(onClick = onMarkets, shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceContainerLow,
-                            border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), modifier = Modifier.width(tileWidth)) {
+                            border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), modifier = Modifier.width(tileWidth).heightIn(min = 94.dp)) {
                             Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                 Text("CCL est.", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 Text(rates.ccl?.let { "$ " + Format.pesos(it) } ?: "—", style = MaterialTheme.typography.titleSmall.tabular(),
@@ -481,7 +478,7 @@ private fun MarketStrip(quotes: Map<String, Quote>, now: Long, onOpen: (String) 
                         onClick = { onOpen(symbol) }, shape = RoundedCornerShape(12.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
                         border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier.width(tileWidth),
+                        modifier = Modifier.width(tileWidth).heightIn(min = 94.dp),
                     ) {
                         Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Text(name, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
@@ -545,7 +542,7 @@ private fun Summary(quotes: List<Quote>, status: String, sortMode: SortMode, onS
         }
         if (up + down > 0) {
             // Barra de "amplitud": verde lo que sube, rojo lo que baja.
-            Row(Modifier.padding(top = 6.dp, end = 12.dp).fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp))) {
+            Row(Modifier.padding(top = 6.dp, end = 12.dp).fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp))) {
                 if (up > 0) Box(Modifier.weight(up.toFloat()).fillMaxHeight().background(Up))
                 if (up > 0 && down > 0) Spacer(Modifier.width(2.dp))
                 if (down > 0) Box(Modifier.weight(down.toFloat()).fillMaxHeight().background(Down))

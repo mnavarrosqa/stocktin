@@ -9,6 +9,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -167,7 +168,7 @@ class ScreenshotTest {
     @Test
     fun portfolioTabAndPrivacy() {
         launch()
-        compose.onNodeWithContentDescription("Cartera").performClick()
+        compose.onNodeWithTag("tab-PORTFOLIO").performClick()
         settle()
         compose.onNodeWithText("Valor de tu cartera").assertExists()
         shot("02b_cartera")
@@ -177,7 +178,7 @@ class ScreenshotTest {
         compose.onNodeWithContentDescription("Mostrar saldo").performClick()
         settle()
         compose.onNodeWithText("Historial oculto").assertDoesNotExist()
-        compose.onNodeWithContentDescription("Listas").performClick()
+        compose.onNodeWithTag("tab-LISTS").performClick()
         settle()
         compose.onNodeWithContentDescription("Buscar").assertExists()
     }
@@ -185,7 +186,7 @@ class ScreenshotTest {
     @Test
     fun markets() {
         launch()
-        compose.onNodeWithContentDescription("Mercados").performClick()
+        compose.onNodeWithTag("tab-MARKETS").performClick()
         settle()
         shot("03_mercados")
         compose.onRoot().performTouchInput { swipeUp() }
@@ -208,7 +209,7 @@ class ScreenshotTest {
     @Test
     fun agendaEvent() {
         launch()
-        compose.onNodeWithContentDescription("Mercados").performClick()
+        compose.onNodeWithTag("tab-MARKETS").performClick()
         settle()
         // El primer evento de la agenda que no sea un balance (depende del día en que corre).
         val label = listOf("Empleo", "Inflación", "PBI", "Fed").first { compose.onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() }
@@ -276,7 +277,7 @@ class ScreenshotTest {
     @Test
     fun settings() {
         launch()
-        compose.onNodeWithContentDescription("Ajustes").performClick()
+        compose.onNodeWithTag("tab-SETTINGS").performClick()
         settle()
         shot("07_ajustes")
         compose.onRoot().performTouchInput { swipeUp() }

@@ -143,7 +143,7 @@ fun DetailScreen(viewModel: MainViewModel, symbol: String, inPane: Boolean = fal
                         Icon(if (inPane) Icons.Filled.Close else Icons.AutoMirrored.Filled.ArrowBack, if (inPane) "Cerrar" else "Volver")
                     }
                 },
-                title = { Text(symbol, fontWeight = FontWeight.Bold) },
+                title = { Text(symbol, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 actions = {
                     if (quote != null) {
                         IconButton(onClick = { alertSheet = true }) {
@@ -153,10 +153,18 @@ fun DetailScreen(viewModel: MainViewModel, symbol: String, inPane: Boolean = fal
                         }
                     }
                     Box {
-                        FilledTonalButton(onClick = { listMenu = true }, modifier = Modifier.padding(end = 8.dp)) {
-                            Icon(if (inAnyList) Icons.Filled.Check else Icons.Filled.Add, null)
-                            Spacer(Modifier.width(6.dp))
-                            Text(if (inAnyList) "En tus listas" else "Agregar")
+                        if (inPane) {
+                            IconButton(onClick = { listMenu = true }) {
+                                Icon(if (inAnyList) Icons.Filled.Check else Icons.Filled.Add,
+                                    if (inAnyList) "En tus listas" else "Agregar a listas",
+                                    tint = MaterialTheme.colorScheme.primary)
+                            }
+                        } else {
+                            FilledTonalButton(onClick = { listMenu = true }, modifier = Modifier.padding(end = 8.dp)) {
+                                Icon(if (inAnyList) Icons.Filled.Check else Icons.Filled.Add, null)
+                                Spacer(Modifier.width(6.dp))
+                                Text(if (inAnyList) "En tus listas" else "Agregar")
+                            }
                         }
                         DropdownMenu(expanded = listMenu, onDismissRequest = { listMenu = false }) {
                             lists.forEach { list ->
@@ -307,10 +315,11 @@ fun DetailScreen(viewModel: MainViewModel, symbol: String, inPane: Boolean = fal
                     .padding(padding)
                     .verticalScroll(rememberScrollState()),
             ) {
-                top(if (inPane) 320.dp else 260.dp)
+                top(if (inPane) 220.dp else 260.dp)
+                if (inPane) PositionCards(viewModel, symbol, quote, local, holdings, quotes) { holdingSheet = it }
                 Stats(quote)
                 company?.let { CompanyCard(it) }
-                PositionCards(viewModel, symbol, quote, local, holdings, quotes) { holdingSheet = it }
+                if (!inPane) PositionCards(viewModel, symbol, quote, local, holdings, quotes) { holdingSheet = it }
                 NotesBlock(notes[symbol]) { noteEditor = true }
                 AlertsBlock(alerts, quote, onNew = { alertSheet = true }, onRemove = viewModel::removeAlert)
                 News(viewModel, symbol)

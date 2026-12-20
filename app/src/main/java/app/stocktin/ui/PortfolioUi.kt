@@ -23,6 +23,8 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -217,7 +219,7 @@ fun PortfolioCard(
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 5.dp),
     ) {
-        Column(Modifier.padding(horizontal = 15.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        Column(Modifier.padding(horizontal = 15.dp, vertical = if (expanded) 10.dp else 5.dp), verticalArrangement = Arrangement.spacedBy(if (expanded) 7.dp else 4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Valor de tu cartera", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
                 HideBalanceButton(onToggleHidden)
@@ -241,7 +243,7 @@ fun PortfolioCard(
                 }
             }
             val pos = main.position
-            Text(shownMoney(pos.value, main.currency), style = MaterialTheme.typography.headlineMedium.tabular(), fontWeight = FontWeight.Bold)
+            Text(shownMoney(pos.value, main.currency), style = (if (expanded) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.headlineSmall).tabular(), fontWeight = FontWeight.Bold)
             GainPill(pos.dayChange, pos.dayPercent, "hoy", main.currency)
             val ccl = Dollar.rates(quotes, now).ccl
             val usd = totals.firstOrNull { it.currency == "USD" }?.position?.value
@@ -260,17 +262,25 @@ fun PortfolioCard(
                 }
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text("Ganancia total", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    GainText(pos.gain, pos.gainPercent, MaterialTheme.typography.labelLarge, main.currency)
+            if (expanded) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text("Ganancia total", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        GainText(pos.gain, pos.gainPercent, MaterialTheme.typography.labelLarge, main.currency)
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text("Posiciones", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(holdings.size.toString(), style = MaterialTheme.typography.labelLarge.tabular(), fontWeight = FontWeight.SemiBold)
+                    }
                 }
-                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text("Posiciones", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(holdings.size.toString(), style = MaterialTheme.typography.labelLarge.tabular(), fontWeight = FontWeight.SemiBold)
+                AllocationBar(Portfolio.allocation(holdings, quotes, main.currency))
+            } else {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("Ganancia total", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    GainText(pos.gain, pos.gainPercent, MaterialTheme.typography.labelMedium, main.currency)
                 }
+                Spacer(Modifier.height(3.dp))
             }
-            if (expanded) { AllocationBar(Portfolio.allocation(holdings, quotes, main.currency)) }
             totals.filter { it.currency != main.currency }.forEach { other ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(shownMoney(other.position.value, other.currency), style = MaterialTheme.typography.titleSmall.tabular(), fontWeight = FontWeight.SemiBold)
@@ -294,13 +304,20 @@ private fun CompactPortfolioHistory(history: Map<String, Map<String, Double>>, c
         if (series.size >= 2) {
             val values = series.map { it.second }
             Text("Evolución diaria · " + currency, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Sparkline(values, values.first(), marketTone(values.last() - values.first()), Modifier.fillMaxWidth().height(74.dp))
+            Sparkline(values, values.first(), marketTone(values.last() - values.first()), Modifier.fillMaxWidth().height(56.dp))
         } else {
             Text("Historial diario insuficiente para este período.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             listOf("1M", "3M", "1A", "Todo").forEach { option ->
-                FilterChip(selected = range == option, onClick = { range = option }, label = { Text(option, style = MaterialTheme.typography.labelSmall) })
+                Text(
+                    option, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold,
+                    color = if (range == option) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.clip(RoundedCornerShape(8.dp))
+                        .background(if (range == option) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+                        .selectable(selected = range == option, onClick = { range = option }, role = Role.Tab)
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                )
             }
         }
     }
