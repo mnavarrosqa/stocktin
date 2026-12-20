@@ -39,3 +39,12 @@ Fuente de los vectores: [Simple Icons](https://github.com/simple-icons/simple-ic
 Microsoft: [vector multicolor](https://github.com/gilbarbara/logos/blob/main/logos/microsoft-icon.svg), blob `a00a1ca6c1fce79dd207d90e65378cc0c88dcba7`. Marca de Microsoft, solo identificación visual.
 
 Los logos se mantienen estáticos en QA para no depender de descargas/red; el fallback se utiliza también para símbolos desconocidos, ETFs e índices sin marca local.
+
+## Uso y permisos de marca
+
+La revisión de las fuentes confirma el origen de los vectores, pero no acredita una licencia individual
+de marca. Consultar las [reglas de Apple para terceros](https://www.apple.com/legal/intellectual-property/guidelinesfor3rdparties.html)
+y las [normas de uso del logo de Microsoft](https://cdn-dynmedia-1.microsoft.com/is/content/microsoftcorp/microsoft/mscle/documents/legal/intellectualproperty/trademarks/Microsoft_logo_third_party_usage_guidance_.pdf),
+así como las normas del resto de los titulares. CC0 de una colección no equivale a permiso para usar
+todas las marcas. Los iconos se utilizan únicamente como identificadores de los activos, no como
+marca de Stocktin, patrocinio ni afiliación. La sección Acerca de informa dicha distinción.

@@ -356,7 +356,7 @@ fun SettingsScreen(viewModel: MainViewModel, onUpdate: () -> Unit, bottomPadding
                     runCatching { uri.openUri(Updater.REPO_PAGE) }
                 }
                 Text(
-                    "Cotizaciones de Yahoo Finance; algunas bolsas tienen demora. Stocktin no es asesoramiento financiero.",
+                    "Cotizaciones de Yahoo Finance; algunas bolsas tienen demora. Stocktin no es asesoramiento financiero. Los logos se usan para identificar activos y pertenecen a sus respectivos titulares. Stocktin no está afiliada a esas marcas.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(16.dp),

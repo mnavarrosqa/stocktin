@@ -51,6 +51,24 @@ jobs:
       - name: Rename APK
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: cp app/build/outputs/apk/release/app-release.apk stocktin.apk
+      - name: Verify production identity and signature
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          set -euo pipefail
+          TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$TOOLS/apksigner" verify --print-certs stocktin.apk | tee release-signature.txt
+          ACTUAL=$(sed -nE 's/^.*certificate SHA-256 digest: ([0-9a-fA-F:]+).*$/\1/p' release-signature.txt | tr -d ':' | tr '[:upper:]' '[:lower:]' | sort -u)
+          # Certificado de la release oficial v0.1.104; se verificó el SHA-256 del APK
+          # publicado contra su artifact de Actions antes de extraer el certificado.
+          EXPECTED=a338239f39a198d4c5cc90404fdf36da9851d75f7de8514400c8eb411bafb1ba
+          if [[ "$ACTUAL" != "$EXPECTED" ]]; then
+            echo "::error::La firma no coincide con Stocktin oficial. No se publicará una actualización incompatible."
+            exit 1
+          fi
+          "$TOOLS/aapt" dump badging stocktin.apk > release-badging.txt
+          grep -F "package: name='app.stocktin' versionCode='$GITHUB_RUN_NUMBER' versionName='0.1.$GITHUB_RUN_NUMBER'" release-badging.txt
+          grep -F "application-label:'Stocktin'" release-badging.txt
+          sha256sum stocktin.apk
       - uses: actions/upload-artifact@v4
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         with:
