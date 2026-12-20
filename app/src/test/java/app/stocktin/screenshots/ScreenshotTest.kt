@@ -250,7 +250,23 @@ class ScreenshotTest {
         launch()
         openSymbol("NVDA")
         settle()
-        compose.onNodeWithText("Editar").performScrollTo().performClick()
+        val edit = compose.onNodeWithText("Editar")
+        edit.performScrollTo()
+        settle()
+        // performScrollTo solo considera el viewport del scroll, no la cápsula superpuesta.
+        // Como en un teléfono, desplazamos la acción hasta dejarla completamente por encima
+        // de la barra antes de tocarla.
+        val bar = compose.onNodeWithTag("floating-tab-bar", useUnmergedTree = true)
+        val barTop = bar.fetchSemanticsNode().boundsInRoot.top
+        if (edit.fetchSemanticsNode().boundsInRoot.bottom >= barTop) {
+            compose.onRoot().performTouchInput { swipeUp(startY = bottom * 0.72f, endY = bottom * 0.52f, durationMillis = 650) }
+            settle()
+        }
+        org.junit.Assert.assertTrue(
+            "Editar tiene que quedar visible por encima de la cápsula",
+            edit.fetchSemanticsNode().boundsInRoot.bottom < bar.fetchSemanticsNode().boundsInRoot.top,
+        )
+        edit.assertIsDisplayed().performClick()
         settle()
         compose.onNodeWithText("CEDEARs").performClick()
         settle()
