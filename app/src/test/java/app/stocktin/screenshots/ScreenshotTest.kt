@@ -21,6 +21,10 @@ import androidx.work.Configuration
 import androidx.work.testing.SynchronousExecutor
 import androidx.work.testing.WorkManagerTestInitHelper
 import app.stocktin.data.Repository
+import app.stocktin.data.Quote
+import app.stocktin.data.QuoteRefresh
+import java.time.LocalDate
+import java.time.ZoneId
 import app.stocktin.data.YahooApi
 import app.stocktin.ui.MainActivity
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
@@ -67,6 +71,17 @@ class ScreenshotTest {
         // Una cartera chica para que se vean la tarjeta de arriba y "Tu posición".
         Repository.get(context).setHolding("NVDA", 12.0, 160.0)
         Repository.get(context).setHolding("AAPL", 5.0, 245.0)
+        val repository = Repository.get(context)
+        // Historial ficticio SOLO para capturas/pruebas, mediante el mismo método de persistencia.
+        val symbols = repository.holdings.value.keys.toSet()
+        for (days in 21L downTo 1L) {
+            val at = LocalDate.now().minusDays(days).atTime(12, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+            val known = symbols.associateWith { symbol ->
+                val price = 170.0 + (21 - days) * 2.0 + kotlin.math.sin(days.toDouble()) * 10
+                Quote(symbol, symbol, price, 0.0, 0.0, price, "USD", "CLOSED", time = at / 1000, receivedAt = at)
+            }
+            repository.recordHistory(QuoteRefresh(symbols, known), at)
+        }
         WorkManagerTestInitHelper.initializeTestWorkManager(
             context,
             Configuration.Builder().setExecutor(SynchronousExecutor()).build(),
@@ -123,6 +138,9 @@ class ScreenshotTest {
     @Test
     fun newList() {
         launch()
+        compose.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToNode(hasText("Nueva"))
+        compose.onAllNodes(hasScrollToNodeAction()).onFirst().performTouchInput { swipeUp(startY = bottom * .7f, endY = bottom * .45f) }
+        settle()
         compose.onNodeWithText("Nueva").performClick()
         settle()
         captureScreenRoboImage("screenshots/01e_nueva_lista.png")
@@ -144,6 +162,24 @@ class ScreenshotTest {
     fun listsDark() {
         launch()
         shot("02_listas_oscuro")
+    }
+
+    @Test
+    fun portfolioTabAndPrivacy() {
+        launch()
+        compose.onNodeWithContentDescription("Cartera").performClick()
+        settle()
+        compose.onNodeWithText("Valor de tu cartera").assertExists()
+        shot("02b_cartera")
+        compose.onNodeWithContentDescription("Ocultar saldo").performClick()
+        settle()
+        compose.onNodeWithText("Historial oculto").assertExists()
+        compose.onNodeWithContentDescription("Mostrar saldo").performClick()
+        settle()
+        compose.onNodeWithText("Historial oculto").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Listas").performClick()
+        settle()
+        compose.onNodeWithContentDescription("Buscar").assertExists()
     }
 
     @Test

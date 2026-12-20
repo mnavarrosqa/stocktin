@@ -1,5 +1,8 @@
 package app.stocktin.ui
 
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Search
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -121,7 +124,7 @@ fun MarketsScreen(viewModel: MainViewModel, selectedSymbol: String?, bottomPaddi
     CompositionLocalProvider(LocalEcon provides econ, LocalEconStatus provides EconStatus(econLoading, viewModel::retryEcon)) {
         Scaffold(
             modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
-            topBar = { LargeTopAppBar(title = { Text("Mercados", fontWeight = FontWeight.Bold) }, scrollBehavior = scroll) },
+            topBar = { LargeTopAppBar(title = { Text("Mercados", fontWeight = FontWeight.Bold) }, scrollBehavior = scroll, actions = { androidx.compose.material3.IconButton(onClick = { viewModel.open(Screen.Search) }) { androidx.compose.material3.Icon(Icons.Filled.Search, "Buscar") } }) },
         ) { padding ->
             PullToRefreshBox(
                 isRefreshing = refreshing,

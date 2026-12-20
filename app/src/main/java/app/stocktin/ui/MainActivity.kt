@@ -251,28 +251,28 @@ private fun TabContent(viewModel: MainViewModel, tab: Tab, selectedSymbol: Strin
         when (current) {
             Tab.LISTS -> ListsScreen(viewModel, selectedSymbol, bottomPadding)
             Tab.MARKETS -> MarketsScreen(viewModel, selectedSymbol, bottomPadding)
+            Tab.PORTFOLIO -> PortfolioScreen(viewModel, selectedSymbol, bottomPadding)
             Tab.SETTINGS -> SettingsScreen(viewModel, onUpdate, bottomPadding)
         }
     }
 }
 
-/** Teléfono: la pestaña de fondo, la barra flotante abajo y el detalle o la búsqueda encima. */
+/** Teléfono: cuatro destinos abajo, detalle o búsqueda encima. */
 @Composable
 private fun PhoneLayout(viewModel: MainViewModel, tab: Tab, top: Screen?, onUpdate: () -> Unit) {
     val update by viewModel.update.collectAsState()
     val navBar = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     Box(Modifier.fillMaxSize()) {
-        TabContent(viewModel, tab, selectedSymbol = null, bottomPadding = 96.dp + navBar, onUpdate = onUpdate)
+        TabContent(viewModel, tab, selectedSymbol = null, bottomPadding = 88.dp + navBar, onUpdate = onUpdate)
         AnimatedVisibility(
             visible = top == null,
             enter = slideInVertically { it } + fadeIn(),
             exit = slideOutVertically { it } + fadeOut(),
-            modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 12.dp),
+            modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding(),
         ) {
-            FloatingTabBar(
+            MainTabBar(
                 current = tab,
                 onSelect = viewModel::selectTab,
-                onSearch = { viewModel.open(Screen.Search) },
                 badge = if (update != null) Tab.SETTINGS else null,
             )
         }
@@ -305,18 +305,18 @@ private fun WideLayout(viewModel: MainViewModel, tab: Tab, detail: Screen.Detail
     val fold = rememberFoldingFeature()
     val navBar = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
-        val expanded = maxWidth >= 840.dp
-        val railWidth = if (expanded) 80.dp else 0.dp
         val hinge = fold?.takeIf { it.isBook }?.hingeDp()
+        val expanded = maxWidth >= 840.dp && (hinge == null || hinge.first >= 420.dp)
+        val railWidth = if (expanded) 80.dp else 0.dp
         val content = maxWidth - railWidth
         val listWidth = when {
             tab == Tab.SETTINGS -> content
             hinge != null -> (hinge.first - railWidth).coerceAtMost(content - 280.dp).coerceAtLeast(280.dp)
-            expanded -> (content * 0.4f).coerceIn(360.dp, 480.dp)
+            expanded -> (content * 0.44f).coerceIn(328.dp, 480.dp)
             else -> content * 0.5f
         }
         val gap = if (hinge != null && tab != Tab.SETTINGS) hinge.second - hinge.first else 0.dp
-        val bottomPadding = if (expanded) 0.dp else 96.dp + navBar
+        val bottomPadding = if (expanded) 0.dp else 88.dp + navBar
         Row(Modifier.fillMaxSize()) {
             if (expanded) {
                 NavigationRail(
@@ -343,12 +343,11 @@ private fun WideLayout(viewModel: MainViewModel, tab: Tab, detail: Screen.Detail
             Box(Modifier.width(listWidth).fillMaxHeight()) {
                 TabContent(viewModel, tab, detail?.symbol, bottomPadding = bottomPadding, onUpdate = onUpdate)
                 if (!expanded) {
-                    FloatingTabBar(
+                    MainTabBar(
                         current = tab,
                         onSelect = viewModel::selectTab,
-                        onSearch = { viewModel.open(Screen.Search) },
                         badge = if (update != null) Tab.SETTINGS else null,
-                        modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 12.dp),
+                        modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding(),
                     )
                 }
             }
@@ -359,8 +358,8 @@ private fun WideLayout(viewModel: MainViewModel, tab: Tab, detail: Screen.Detail
                     .weight(1f)
                     .fillMaxHeight()
                     .statusBarsPadding()
-                    .padding(8.dp)
-                    .clip(RoundedCornerShape(28.dp))
+                    .padding(horizontal = 8.dp, vertical = 6.dp)
+                    .clip(RoundedCornerShape(20.dp))
                     .background(MaterialTheme.colorScheme.surfaceContainerLow),
             ) {
                 AnimatedContent(targetState = detail?.symbol, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "pane") { symbol ->

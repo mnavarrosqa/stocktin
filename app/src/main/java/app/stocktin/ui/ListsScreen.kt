@@ -6,8 +6,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.luminance
 import app.stocktin.data.Quote
 import app.stocktin.data.QuoteQuality
+import app.stocktin.data.QuoteFreshness
+import app.stocktin.data.Dollar
 import app.stocktin.data.STRIP_SYMBOLS
 import app.stocktin.data.SortMode
 import androidx.compose.foundation.Image
@@ -19,6 +22,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import app.stocktin.R
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -40,6 +44,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.DropdownMenu
@@ -49,7 +55,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LargeTopAppBar
+import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -79,8 +85,7 @@ import app.stocktin.data.Suggestions
 import app.stocktin.widget.WatchlistWidget
 
 /**
- * Pestaña Listas, al estilo de la app Bolsa de Apple: título grande con la fecha, las listas como
- * chips y cada símbolo con su minigráfico.
+ * Inicio de Stocktin: estado del mercado, resumen de cartera y listas editables.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -94,14 +99,13 @@ fun ListsScreen(viewModel: MainViewModel, selectedSymbol: String?, bottomPadding
     val sortMode by viewModel.sortMode.collectAsState()
     val holdings by viewModel.holdings.collectAsState()
     val history by viewModel.history.collectAsState()
-    var portfolioSheet by remember { mutableStateOf(false) }
     var openedSuggestion by remember { mutableStateOf<SuggestedList?>(null) }
     val list = lists.firstOrNull { it.id == currentId } ?: lists.first()
     var editing by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var nameDialog by remember { mutableStateOf<NameDialog?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
-    val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    val scroll = TopAppBarDefaults.pinnedScrollBehavior()
     val haptics = LocalHapticFeedback.current
 
     // Orden que se ve: el de la lista o el elegido en "Ordenar". Mientras se arrastra una fila, el
@@ -112,11 +116,12 @@ fun ListsScreen(viewModel: MainViewModel, selectedSymbol: String?, bottomPadding
     val listState = rememberLazyListState()
     // El precio más ancho de la lista marca el ancho de la columna de precios.
     val measurer = rememberTextMeasurer()
-    val priceStyle = MaterialTheme.typography.titleMedium.tabular().copy(fontWeight = FontWeight.SemiBold)
+    val priceStyle = MaterialTheme.typography.titleSmall.tabular().copy(fontWeight = FontWeight.SemiBold)
     val density = LocalDensity.current
+    val marketFirst = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     val priceWidth = remember(list.symbols, quotes, priceStyle) {
         val widest = list.symbols.mapNotNull { quotes[it] }
-            .maxOfOrNull { measurer.measure(Format.price(it.price), priceStyle).size.width } ?: 0
+            .maxOfOrNull { measurer.measure(listOfNotNull(it.currency, Format.price(it.price, it.currency)).joinToString(" "), priceStyle).size.width } ?: 0
         with(density) { widest.toDp() } + 10.dp
     }
     val reorder = rememberReorderableLazyListState(listState) { from, to ->
@@ -141,22 +146,15 @@ fun ListsScreen(viewModel: MainViewModel, selectedSymbol: String?, bottomPadding
     Scaffold(
         modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
         topBar = {
-            LargeTopAppBar(
+            TopAppBar(
                 title = {
-                    Column {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Image(
-                                painterResource(R.drawable.ic_logo),
-                                contentDescription = null,
-                                modifier = Modifier.padding(end = 10.dp).size(32.dp),
-                            )
-                            Text(stringResource(R.string.app_name), fontWeight = FontWeight.Bold)
-                        }
-                        Text(
-                            todayLabel().replaceFirstChar { it.uppercase() },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Image(
+                            painterResource(R.drawable.ic_logo),
+                            contentDescription = null,
+                            modifier = Modifier.padding(end = 8.dp).size(27.dp),
                         )
+                        Text(stringResource(R.string.app_name), fontWeight = FontWeight.Bold, maxLines = 1)
                     }
                 },
                 scrollBehavior = scroll,
@@ -168,6 +166,8 @@ fun ListsScreen(viewModel: MainViewModel, selectedSymbol: String?, bottomPadding
                             Text("Listo")
                         }
                     } else {
+                        IconButton(onClick = { viewModel.open(Screen.Search) }) { Icon(Icons.Filled.Search, "Buscar") }
+                        IconButton(onClick = { viewModel.refresh() }, enabled = !refreshing) { Icon(Icons.Filled.Refresh, "Actualizar") }
                         Box {
                             IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "Más") }
                             ListMenu(
@@ -199,12 +199,32 @@ fun ListsScreen(viewModel: MainViewModel, selectedSymbol: String?, bottomPadding
             modifier = Modifier.fillMaxSize().padding(top = padding.calculateTopPadding()),
         ) {
             LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = bottomPadding + 16.dp)) {
-                item(key = "strip") {
-                    MarketStrip(quotes) { viewModel.open(Screen.Detail(it)) }
+                item(key = "market-status") {
+                    DashboardStatus(quotes, now, refreshing)
+                }
+                // El modo oscuro prioriza mercados, el claro la cartera. No cambia qué datos se consultan.
+                if (marketFirst) item(key = "strip-dark") {
+                    MarketStrip(quotes, now, { viewModel.open(Screen.Detail(it)) }, { viewModel.selectTab(Tab.MARKETS) })
                 }
                 if (holdings.isNotEmpty()) {
                     item(key = "portfolio") {
-                        PortfolioCard(holdings.values, quotes, onToggleHidden = viewModel::toggleHideBalance) { portfolioSheet = true }
+                        PortfolioCard(
+                            holdings = holdings.values,
+                            quotes = quotes,
+                            history = history,
+                            now = now,
+                            onToggleHidden = viewModel::toggleHideBalance,
+                            onClick = { viewModel.selectTab(Tab.PORTFOLIO) },
+                        )
+                    }
+                }
+                if (!marketFirst) item(key = "strip-light") {
+                    MarketStrip(quotes, now, { viewModel.open(Screen.Detail(it)) }, { viewModel.selectTab(Tab.MARKETS) })
+                }
+                item(key = "watchlist-title") {
+                    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Mis listas", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { viewModel.open(Screen.Search) }) { Text("+ Agregar") }
                     }
                 }
                 item(key = "chips") {
@@ -347,19 +367,6 @@ fun ListsScreen(viewModel: MainViewModel, selectedSymbol: String?, bottomPadding
             onDismiss = { openedSuggestion = null },
         )
     }
-    if (portfolioSheet) {
-        PortfolioSheet(
-            holdings = holdings.values,
-            quotes = quotes,
-            onOpen = {
-                portfolioSheet = false
-                viewModel.open(Screen.Detail(it))
-            },
-            onDismiss = { portfolioSheet = false },
-            history = history,
-        )
-    }
-
     if (confirmDelete) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
@@ -419,44 +426,76 @@ private fun NameInputDialog(title: String, initial: String, onDismiss: () -> Uni
 
 /** Tira con los índices principales y Bitcoin, para ver cómo viene el día de un vistazo. */
 @Composable
-private fun MarketStrip(quotes: Map<String, Quote>, onOpen: (String) -> Unit) {
-    Row(
-        Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        STRIP_SYMBOLS.forEach { (symbol, name) ->
-            val quote = quotes[symbol]
-            Surface(
-                onClick = { onOpen(symbol) },
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                modifier = Modifier.width(132.dp),
+private fun DashboardStatus(quotes: Map<String, Quote>, now: Long, refreshing: Boolean) {
+    val us = quotes["^GSPC"]
+    val freshness = QuoteQuality.freshness(us, now)
+    val label = when {
+        refreshing -> "Actualizando cotizaciones…"
+        freshness == QuoteFreshness.STALE -> "Wall Street · precio en caché"
+        freshness == QuoteFreshness.MISSING -> "Estado de Wall Street no disponible"
+        else -> "Wall Street · " + (Format.marketState(us?.marketState).takeIf { it.isNotBlank() } ?: "Estado desconocido")
+    }
+    val active = freshness == QuoteFreshness.FRESH && us?.isOpen == true
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(7.dp).clip(RoundedCornerShape(50)).background(
+            if (active) marketTone(1.0) else MaterialTheme.colorScheme.outline
+        ))
+        Spacer(Modifier.width(6.dp))
+        Text(label, style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f),
+            color = if (active) marketTone(1.0) else MaterialTheme.colorScheme.onSurfaceVariant)
+        if (us != null && us.receivedAt > 0 && freshness != QuoteFreshness.MISSING) {
+            Text(Format.time(us.receivedAt), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun MarketStrip(quotes: Map<String, Quote>, now: Long, onOpen: (String) -> Unit, onMarkets: () -> Unit) {
+    val rates = Dollar.rates(quotes, now)
+    Column {
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Mercados", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            TextButton(onClick = onMarkets) { Text("Ver todo") }
+        }
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val tileWidth = ((maxWidth - 40.dp) / 3).coerceAtLeast(104.dp).coerceAtMost(150.dp)
+            Row(
+                Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
-                    Text(name, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-                    if (quote == null) {
-                        Placeholder(Modifier.padding(top = 6.dp).fillMaxWidth().height(34.dp))
-                    } else {
-                        Text(
-                            Format.price(quote.price),
-                            style = MaterialTheme.typography.titleSmall.tabular(),
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                        )
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                Format.percent(quote.changePercent),
-                                style = MaterialTheme.typography.labelMedium.tabular(),
-                                color = changeColor(quote.change),
-                                fontWeight = FontWeight.Bold,
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Sparkline(
-                                prices = quote.spark,
-                                baseline = quote.previousClose,
-                                color = changeColor(quote.change),
-                                modifier = Modifier.weight(1f).height(16.dp),
-                            )
+                STRIP_SYMBOLS.forEachIndexed { index, (symbol, name) ->
+                    if (index == 2) {
+                        Surface(onClick = onMarkets, shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), modifier = Modifier.width(tileWidth)) {
+                            Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text("CCL est.", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(rates.ccl?.let { "$ " + Format.pesos(it) } ?: "—", style = MaterialTheme.typography.titleSmall.tabular(),
+                                    fontWeight = FontWeight.Bold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                Text(rates.cclAsOf?.let { Format.time(it * 1000) + " · " + rates.cclPairCount + " pares" } ?: "Ver en Mercados",
+                                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
+                            }
+                        }
+                    }
+                    val quote = quotes[symbol]
+                    Surface(
+                        onClick = { onOpen(symbol) }, shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.width(tileWidth),
+                    ) {
+                        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(name, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                            if (quote == null || !QuoteQuality.valid(quote)) {
+                                Text("Sin cotización", style = MaterialTheme.typography.labelSmall)
+                                Spacer(Modifier.height(10.dp))
+                            } else {
+                                Text(Format.price(quote.price, quote.currency), style = MaterialTheme.typography.titleSmall.tabular(),
+                                    fontWeight = FontWeight.Bold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                val stale = QuoteQuality.freshness(quote, now) == QuoteFreshness.STALE
+                                Text(if (stale) "En caché" else Format.percent(quote.changePercent), style = MaterialTheme.typography.labelSmall.tabular(),
+                                    color = if (stale) MaterialTheme.colorScheme.onSurfaceVariant else marketTone(quote.change), fontWeight = FontWeight.SemiBold)
+                                Sparkline(quote.spark, quote.previousClose, marketTone(quote.change), Modifier.fillMaxWidth().height(16.dp))
+                            }
                         }
                     }
                 }

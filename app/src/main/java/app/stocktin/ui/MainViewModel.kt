@@ -49,6 +49,7 @@ import kotlinx.coroutines.launch
 enum class Tab(val label: String) {
     LISTS("Listas"),
     MARKETS("Mercados"),
+    PORTFOLIO("Cartera"),
     SETTINGS("Ajustes"),
 }
 
