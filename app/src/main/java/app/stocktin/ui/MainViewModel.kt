@@ -88,6 +88,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val repository = Repository.get(app)
     private val settings = Settings(app)
     private val updater = Updater(app)
+    val isQa = !updater.supportsSelfUpdate
 
     val lists = repository.lists
     val quotes = repository.quotes
@@ -277,7 +278,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val _saveBattery = MutableStateFlow(settings.saveBatteryWhenClosed)
     val saveBattery: StateFlow<Boolean> = _saveBattery.asStateFlow()
 
-    private val _autoCheckUpdates = MutableStateFlow(settings.autoCheckUpdates)
+    private val _autoCheckUpdates = MutableStateFlow(!isQa && settings.autoCheckUpdates)
     val autoCheckUpdates: StateFlow<Boolean> = _autoCheckUpdates.asStateFlow()
 
     private val _update = MutableStateFlow<UpdateState?>(null)
@@ -363,9 +364,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // Con las cotizaciones guardadas ya se pueden corregir los promedios en pesos mal leídos.
         fixMistypedPesos()
         dataReadError.value?.let(::showMessage)
-        afterUpdate()
-        if (settings.autoCheckUpdates && System.currentTimeMillis() - settings.lastUpdateCheck > UPDATE_CHECK_INTERVAL_MS) {
-            checkForUpdates(manual = false)
+        if (!isQa) {
+            afterUpdate()
+            if (settings.autoCheckUpdates && System.currentTimeMillis() - settings.lastUpdateCheck > UPDATE_CHECK_INTERVAL_MS) {
+                checkForUpdates(manual = false)
+            }
         }
         // Con la app a la vista, los precios se actualizan solos cada medio minuto.
         viewModelScope.launch {
@@ -698,6 +701,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun setAutoCheckUpdates(enabled: Boolean) {
+        if (isQa) return
         settings.autoCheckUpdates = enabled
         _autoCheckUpdates.value = enabled
     }
@@ -798,7 +802,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     // Actualizaciones de la app
 
     fun checkForUpdates(manual: Boolean) {
-        if (_checkingUpdates.value) return
+        if (isQa || _checkingUpdates.value) return
         _checkingUpdates.value = true
         viewModelScope.launch {
             runCatching { updater.checkForUpdate() }
@@ -823,6 +827,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * permiso para instalar apps la primera vez, o el navegador si la descarga falla de entrada.
      */
     fun installUpdate(): android.content.Intent? {
+        if (isQa) return null
         val state = _update.value as? UpdateState.Available ?: return null
         _updateDialog.value = false
         if (!updater.canInstall()) {
@@ -863,7 +868,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun loadReleases() {
-        if (_releases.value != null) return
+        if (isQa || _releases.value != null) return
         viewModelScope.launch {
             _releases.value = runCatching { updater.releases() }.getOrElse {
                 showMessage("No se pudo cargar el historial de versiones")

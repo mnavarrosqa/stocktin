@@ -44,15 +44,63 @@ jobs:
       - name: Run tests
         run: ./gradlew testReleaseUnitTest
       - name: Build release APK
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         env:
           STOCKTIN_KEYSTORE_PASSWORD: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && secrets.STOCKTIN_KEYSTORE_PASSWORD || '' }}
         run: ./gradlew assembleRelease
       - name: Rename APK
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: cp app/build/outputs/apk/release/app-release.apk stocktin.apk
       - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         with:
           name: stocktin-apk
           path: stocktin.apk
+      # Las pruebas nunca usan la clave de producción ni publican un release.
+      - name: Prepare QA signing key
+        if: github.event_name != 'pull_request' && (github.event_name != 'push' || github.ref != 'refs/heads/main')
+        env:
+          QA_KEYSTORE_BASE64: ${{ secrets.STOCKTIN_QA_KEYSTORE_BASE64 }}
+          QA_KEYSTORE_PASSWORD: ${{ secrets.STOCKTIN_QA_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$QA_KEYSTORE_BASE64" ]; then
+            if [ -z "$QA_KEYSTORE_PASSWORD" ]; then
+              echo "::error::Falta STOCKTIN_QA_KEYSTORE_PASSWORD"
+              exit 1
+            fi
+            printf '%s' "$QA_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/stocktin-qa.p12"
+            echo "STOCKTIN_QA_KEYSTORE_FILE=$RUNNER_TEMP/stocktin-qa.p12" >> "$GITHUB_ENV"
+          else
+            echo "::warning::QA usa firma debug; exportá una copia antes de reemplazar APKs."
+          fi
+      - name: Build and test QA
+        if: "!(github.event_name == 'push' && github.ref == 'refs/heads/main')"
+        env:
+          STOCKTIN_QA_KEYSTORE_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.STOCKTIN_QA_KEYSTORE_PASSWORD || '' }}
+        run: ./gradlew testQaUnitTest assembleQa
+      - name: Verify and package QA
+        if: "!(github.event_name == 'push' && github.ref == 'refs/heads/main')"
+        run: |
+          mkdir qa-package
+          cp app/build/outputs/apk/qa/app-qa.apk qa-package/stocktin-qa.apk
+          TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          APK=qa-package/stocktin-qa.apk
+          "$TOOLS/apksigner" verify --print-certs "$APK"
+          "$TOOLS/aapt" dump badging "$APK" > qa-badging.txt
+          grep -E "^package: name='app.stocktin.qa' .*versionName='[^']+-qa'" qa-badging.txt
+          grep -F "application-label:'Stocktin QA'" qa-badging.txt
+          if grep -F "android.permission.REQUEST_INSTALL_PACKAGES" qa-badging.txt; then exit 1; fi
+          "$TOOLS/aapt" dump xmltree "$APK" AndroidManifest.xml > qa-manifest.txt
+          grep -E 'android:allowBackup.*0x0$' qa-manifest.txt
+          if grep -F "InstallResultReceiver" qa-manifest.txt; then exit 1; fi
+          cp docs/qa/* qa-package/
+          (cd qa-package && sha256sum stocktin-qa.apk > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        if: "!(github.event_name == 'push' && github.ref == 'refs/heads/main')"
+        with:
+          name: stocktin-qa-apk
+          path: qa-package/
+          if-no-files-found: error
       # Novedades: el título de cada PR (o commit) que entró desde la versión anterior. La app las muestra
       # en el aviso de actualización y después de actualizar.
       - name: Write release notes

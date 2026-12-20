@@ -163,3 +163,9 @@ Cubren lo que no depende de Android: lectura de las respuestas de Yahoo, pre/pos
 números, horario de la bolsa y guardado de listas y cotizaciones.
 
 Los tests de cartera y backup también verifican saldo inicial, ventas por fecha, eliminación, validación de archivos, migración legacy y guardado atómico.
+
+## Stocktin QA
+
+La variante `qa` se instala en paralelo a la oficial y no usa el actualizador de producción.
+Los builds fuera de un push a `main` generan un artifact `stocktin-qa-apk` en GitHub Actions.
+Ver [instalación y casos de prueba](docs/qa/README.md).
